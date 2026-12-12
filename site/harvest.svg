@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 190" fill="none">
+  <defs>
+    <linearGradient id="red" x1="0" y1="0" x2=".7" y2=".9">
+      <stop stop-color="#ff8651"/><stop offset=".55" stop-color="#f05a3c"/><stop offset="1" stop-color="#c53b29"/>
+    </linearGradient>
+    <linearGradient id="lime" x1="0" y1="0" x2="1" y2=".8">
+      <stop stop-color="#f4de72"/><stop offset="1" stop-color="#bad558"/>
+    </linearGradient>
+    <path id="ray" d="M-3-8Q0-1 3-8L14-44Q15-49 10-50Q0-53-10-50Q-15-49-14-44Z"/>
+    <g id="leaf">
+      <path d="M0 0Q16-60 100-53Q79 1 0 0" fill="currentColor"/>
+      <path d="M0 0Q44-18 89-48M35-16L48-38M53-26L66-43M67-34L79-37M35-16L68-17M20-9L40-9" stroke="#e6ed9b" stroke-opacity=".6" stroke-width="1.4"/>
+    </g>
+    <pattern id="flecks" width="13" height="13" patternUnits="userSpaceOnUse">
+      <path d="M2 2l1 1M8 9l1-1" stroke="#ffedb5" stroke-width="1.6" stroke-linecap="round" opacity=".45"/>
+    </pattern>
+  </defs>
+  <path d="M24 148Q89 97 135 118M350 180Q375 109 410 97" stroke="#b4c762" stroke-width="2"/>
+  <use href="#leaf" color="#468851" transform="translate(139 139) rotate(202) scale(1.02)"/>
+  <use href="#leaf" color="#9dbe5a" transform="translate(134 128) rotate(232) scale(.95 1.15)"/>
+  <use href="#leaf" color="#65a151" transform="translate(189 129) rotate(-101) scale(1.2)"/>
+  <use href="#leaf" color="#367d4a" transform="translate(204 116) rotate(-51) scale(1 1.4)"/>
+  <use href="#leaf" color="#92bc57" transform="translate(221 131) rotate(-23) scale(1.35)"/>
+  <use href="#leaf" color="#549350" transform="translate(280 107) rotate(9) scale(1.14)"/>
+  <use href="#leaf" color="#97c252" transform="translate(327 171) rotate(2) scale(.86)"/>
+  <use href="#leaf" color="#458849" transform="translate(74 147) rotate(189) scale(.65)"/>
+  <g transform="translate(175 141) rotate(-16)">
+    <path d="M-8-62C-38-80-84-51-81-5C-79 38-47 68-3 69C47 70 84 34 82-9C81-50 45-83 11-63Q0-59-8-62" fill="url(#red)"/>
+    <path d="M-33-58C-51-50-73-36-71-10C-57-32-43-40-27-43Z" fill="#ffa870"/>
+    <path d="M-23-46Q-62 1-32 45M29-43Q65-6 40 38" stroke="#ae3226" stroke-opacity=".45" stroke-width="2"/>
+    <path d="M-77-13Q-56 36 27 24L51 19Q5 93-60 38Z" fill="url(#flecks)"/>
+    <path d="M-6-64Q-34-84-54-71Q-38-70-22-54Q-43-50-46-29Q-26-44-9-44Q-8-26 4-19Q1-38 9-47Q23-41 41-46Q30-57 16-60Q33-69 29-80Q13-67 2-66Z" fill="#265836"/>
+    <path d="M-1-58Q-2-74 8-89" stroke="#90b94b" stroke-width="7" stroke-linecap="round"/>
+    <path d="M-1-58L-32-46M2-57L24-53" stroke="#93b95c" stroke-width="2"/>
+  </g>
+  <g transform="translate(294 157) rotate(13)">
+    <circle r="66" fill="#83aa43"/><circle r="61" fill="#f9f4bd"/>
+    <g fill="url(#lime)">
+      <use href="#ray"/><use href="#ray" transform="rotate(36)"/><use href="#ray" transform="rotate(72)"/>
+      <use href="#ray" transform="rotate(108)"/><use href="#ray" transform="rotate(144)"/>
+      <use href="#ray" transform="rotate(180)"/><use href="#ray" transform="rotate(216)"/>
+      <use href="#ray" transform="rotate(252)"/><use href="#ray" transform="rotate(288)"/><use href="#ray" transform="rotate(324)"/>
+    </g>
+    <circle r="54" fill="url(#flecks)"/>
+    <path d="M-2-40v13m20-2-4 6m13 9 13-4m-62 8-9-2m16-8-7-11" stroke="#fffbd6" stroke-width="2.8" stroke-linecap="round"/>
+  </g>
+  <g stroke="#eec65a" stroke-width="3.5" stroke-linecap="round">
+    <path d="M60 53l9 8m-6-26 4 7m-25 24 9 3m301-34-3 8m15 0-6 6"/>
+  </g>
+  <path d="M77 161q-15-13-36-2 21 15 36 2M396 150q-18-4-22 17 18 0 22-17" fill="#edc15d"/>
+</svg>

@@ -5,87 +5,116 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>T&amp;T Produce Prices — wholesale market prices for Trinidad and Tobago</title>
 <meta name="description" content="Daily wholesale produce prices from the Norris Deonarine Northern Wholesale Market, Macoya, Trinidad and Tobago. Data from NAMDEVCO's NAMIS.">
-<meta name="theme-color" content="#1d7a46">
+<meta name="theme-color" content="#0c4938">
 <link rel="canonical" href="https://ttproduceprices.com/">
 <!-- Share cards: what WhatsApp/Facebook/X show when someone sends a link. -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="T&amp;T Produce Prices">
-<meta property="og:title" content="T&amp;T Produce Prices — today's wholesale market prices">
+<meta property="og:title" content="T&amp;T Produce Prices — latest wholesale market prices">
 <meta property="og:description" content="Daily wholesale prices from the Macoya market, searchable by what you call it, with 20 years of price history.">
 <meta property="og:url" content="https://ttproduceprices.com/">
 <meta property="og:image" content="https://ttproduceprices.com/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="css/style.css">
-<!-- Chart.js is loaded lazily by app.js the first time a chart opens, so a
-     slow or blocked CDN can never delay the price board itself. -->
-<script src="js/app.js" defer></script>
+<link rel="stylesheet" href="css/style.css?v=2">
+<link rel="stylesheet" href="css/history.css?v=2">
+<script src="js/market.js?v=2" defer></script>
+<script src="js/history.js?v=2" defer></script>
+<script src="js/app.js?v=2" defer></script>
 </head>
 <body>
-
-<header class="site-header">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="leaf" viewBox="0 0 24 24"><path d="M5 18C-1 7 11 6 20 3c2 14-4 19-13 16M3 22l12-12"/></symbol>
+  <symbol id="trend" viewBox="0 0 24 24"><path d="m2 17 7-7 5 5 8-10m-7 0h7v7"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M5 5l14 14M6 19h13V6"/></symbol>
+  <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.25"/></symbol>
+</svg>
+<header class="masthead">
   <div class="wrap">
-    <h1>🥕 T&amp;T Produce Prices</h1>
-    <p class="tagline">Wholesale prices in TT dollars from the Norris Deonarine Northern Wholesale Market, Macoya</p>
-    <p class="report-date" id="report-date">Loading…</p>
-    <p class="stale-note" id="stale-note" role="status" hidden></p>
+    <h1>T&amp;T Produce Prices</h1>
+    <p class="tagline">Macoya <span>·</span> Wholesale <span>·</span> TT dollars</p>
+    <details class="report">
+      <summary>
+        <svg class="icon" aria-hidden="true"><use href="#calendar"/></svg>
+        <span id="report-date">Loading prices…</span>
+        <span id="stale-note" hidden></span>
+        <svg class="icon chevron" aria-hidden="true"><use href="#arrow"/></svg>
+      </summary>
+      <p id="report-info">Norris Deonarine Northern Wholesale Market, Macoya.</p>
+    </details>
   </div>
 </header>
-
-<main class="wrap">
-  <section id="movers" class="movers" hidden aria-label="Today's biggest price moves"></section>
-
-  <div class="controls">
-    <input type="search" id="search" placeholder="Search produce — tomato, yam, fig…"
-           aria-label="Search produce" autocomplete="off">
-    <div class="chips" id="chips" role="group" aria-label="Filter by category"></div>
+<main>
+  <noscript>Enable JavaScript to load prices or visit <a href="https://www.namistt.com">NAMIS</a> for market reports.</noscript>
+  <div class="wrap" id="error" role="alert" hidden>
+    <p>We couldn’t load the market report. Check your connection and try again.</p>
+    <button type="button" class="action" id="retry">Try again</button>
   </div>
-
-  <div class="unit-row">
-    <span id="unit-label">Items sold by weight:</span>
-    <div class="unit-toggle" role="group" aria-labelledby="unit-label">
-      <button type="button" id="unit-kg" aria-pressed="true">per Kg</button>
-      <button type="button" id="unit-lb" aria-pressed="false">per lb</button>
+  <div class="wrap" id="board" hidden>
+    <div class="controls">
+      <label class="search">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+        <input type="search" id="search" placeholder="Search tomato, yam, fig…" aria-label="Search produce" autocomplete="off" enterkeyhint="search">
+      </label>
+      <label class="category">
+        <svg class="icon filter-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h9m4 0h5"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/></svg>
+        <span id="category-label" aria-hidden="true">All categories</span>
+        <svg class="icon chevron" aria-hidden="true"><use href="#arrow"/></svg>
+        <select id="category" aria-label="Filter by category"><option value="">All categories</option></select>
+      </label>
+      <div class="units" role="group" aria-label="Price unit for items sold by weight">
+        <button type="button" id="unit-kg" aria-pressed="true">kg</button>
+        <button type="button" id="unit-lb" aria-pressed="false">lb</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="views" role="group" aria-label="Group prices">
+        <button type="button" data-view="tiers" aria-pressed="true">Best buys</button>
+        <button type="button" data-view="type" aria-pressed="false">By type</button>
+        <button type="button" data-view="name" aria-pressed="false">A–Z</button>
+      </div>
+      <button type="button" id="show-movers" aria-expanded="false" aria-controls="movers">
+        <svg class="icon" aria-hidden="true"><use href="#trend"/></svg>
+        <span>Price moves</span>
+        <svg class="icon chevron" aria-hidden="true"><use href="#arrow"/></svg>
+      </button>
+    </div>
+    <section id="movers" aria-labelledby="movers-title" hidden>
+      <h2 id="movers-title"></h2>
+      <div id="mover-list"></div>
+    </section>
+    <div id="results">
+      <div class="result-info">
+        <p id="status" role="status" aria-atomic="true"></p>
+        <button type="button" id="clear" hidden>Clear filters</button>
+        <span class="open-hint">Open an item for price history and shop prices</span>
+        <button type="button" id="show-guide" aria-expanded="false" aria-controls="guide">
+          <svg class="icon" aria-hidden="true"><use href="#info"/></svg>
+          Price guide
+        </button>
+      </div>
+      <div id="guide" hidden>
+        <p id="comparison"></p>
+        <p>Best buys compares the posted price with the available monthly averages from the last 12 complete months. The lowest quarter counts as a deal and the highest quarter as expensive. Prices at the median count as typical.</p>
+        <p>Peak harvest marks months when a crop usually arrives in large volumes. It doesn’t guarantee a low price. Open an item to see price history and any available shop survey.</p>
+      </div>
+      <div id="list"></div>
+      <div id="empty" hidden>
+        <h2 id="empty-label"></h2>
+        <p id="empty-hint"></p>
+        <button type="button" id="recover" class="action"></button>
+      </div>
     </div>
   </div>
-
-  <div class="view-row">
-    <span id="view-label">Show:</span>
-    <div class="view-toggle" role="group" aria-labelledby="view-label">
-      <button type="button" id="view-tiers" aria-pressed="true">Best buys</button>
-      <button type="button" id="view-type" aria-pressed="false">By type</button>
-      <button type="button" id="view-az" aria-pressed="false">A–Z</button>
-    </div>
-  </div>
-
-  <p class="legend">
-    <span class="chg up">▲</span> costlier than last market day
-    &nbsp;·&nbsp; <span class="chg down">▼</span> cheaper
-    &nbsp;·&nbsp; <span class="chg same">●</span> unchanged
-    &nbsp;·&nbsp; <span class="chg same">–</span> no comparison
-  </p>
-
-  <p id="status" class="sr-only" aria-live="polite"></p>
-  <div id="list"></div>
-  <p id="empty" class="empty" hidden>Nothing matches that search.</p>
 </main>
-
-<footer class="site-footer">
-  <div class="wrap">
-    <p>Prices and volumes are collected and published by
-      <a href="https://www.namistt.com" rel="noopener">NAMIS</a>, a service of
-      NAMDEVCO (the National Agricultural Marketing and Development Corporation
-      of Trinidad and Tobago). This is an independent, free, non-commercial
-      presentation of that public data — always confirm prices at the market.</p>
-    <p>Prices are <strong>wholesale</strong> (what vendors pay at Macoya), in
-      Trinidad and Tobago dollars. Retail prices at markets and groceries will
-      be higher. The “in shops and markets” lines inside each item come from
-      NAMDEVCO’s monthly retail survey of farmers’ markets, municipal markets,
-      vege-marts and supermarkets — best-grade produce where graded, so your
-      shop may charge less for lower grades.</p>
-    <p id="generated-at"></p>
-  </div>
+<footer class="wrap">
+  <p>Wholesale prices from the Norris Deonarine Northern Wholesale Market, Macoya, in Trinidad and Tobago dollars. The monthly shop survey covers farmers’ markets, municipal markets, vege-marts and supermarkets. Grades, package sizes and dates can differ.</p>
+  <p>Data from <a href="https://www.namistt.com" rel="noopener">NAMIS</a>, a service of NAMDEVCO. This independent, non-commercial site is free to use. Please confirm prices at the market.</p>
+  <p id="generated-at"></p>
 </footer>
 
 <!-- Cloudflare Web Analytics -->

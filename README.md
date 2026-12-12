@@ -54,15 +54,31 @@ python scraper/build_site_data.py                  # rebuild site data files
 python -m http.server 8742 --directory site        # then open localhost:8742
 ```
 
+## Checks
+
+The board uses plain JavaScript and needs no build step. The regression
+tests use Node.js 22+ and Python 3.12+ with no extra test dependencies.
+
+```
+node --test tests/history.test.js tests/market.test.js
+python -m unittest discover -s tests
+```
+
 ## Data notes
 
-- Prices are **wholesale** (what vendors pay at Macoya), in TT dollars, per
-  the unit shown (Kg, bundles, per-100, …). Retail prices are higher.
-- The "in shops and markets" lines are monthly survey averages, best grade
-  where graded (mixing grades made some items look cheaper retail than
-  wholesale). Per-Kg retail is shown only where both sides price by
-  weight — a per-lb shop price is never compared against a per-bundle or
-  per-100 wholesale price.
+- Prices are **wholesale** (what vendors pay at Macoya), in TT dollars per
+  selling unit. Only quotes from the latest report qualify for Best buys.
+  Older quotes appear separately with their last trading date.
+- The retail panel shows medians of monthly survey averages, using grade
+  A where available. Overall and outlet figures are calculated separately.
+  Survey dates, grades and package sizes can differ from the daily report.
+  Switching kg/lb converts weighted prices only.
+- The 1Y and 5Y charts cover the 12 or 60 complete calendar months before
+  the report month. The price bands use that same 12-month window and
+  require six observations, one within the last six months. Recent uses
+  published market days. Gaps indicate missing prices.
+- The Price moves panel ranks the six largest absolute percentage changes from the
+  previous market report, keeping comparisons consistent across units.
 - A price change is only shown when the commodity traded with a posted
   price on both days — the source computes change cells even for items
   that stopped trading, which would otherwise show phantom moves.

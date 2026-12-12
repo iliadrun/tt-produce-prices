@@ -1,0 +1,128 @@
+.price-history {
+  color: var(--ink);
+  font-size: .9rem;
+  line-height: 1.45;
+  margin-top: 16px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-history h3 { margin: 0 0 6px; font-size: 1rem; line-height: 1.35; }
+.price-history p { margin: 0; }
+.price-history [hidden] { display: none; }
+.price-history .ph-status:not(:empty) { margin: 8px 0; color: var(--muted); }
+.price-history .ph-ranges { display: flex; flex-wrap: wrap; gap: 6px; }
+.price-history button {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid #748a80;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 650;
+  min-width: 42px;
+  min-height: 42px;
+  cursor: pointer;
+  padding: 6px 10px;
+}
+.price-history .ph-ranges button { flex: 1 0 auto; max-width: 104px; }
+.price-history button:hover,
+.price-history .ph-months label:hover { background: var(--wash); }
+.price-history button[aria-pressed="true"] {
+  background: var(--green);
+  color: var(--paper);
+  border-color: var(--green);
+}
+.price-history button:focus-visible,
+.price-history summary:focus-visible,
+.price-history .ph-scroll:focus-visible,
+.price-history .ph-months input:focus-visible + .ph-mark {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.price-history .ph-summary { margin: 10px 0; color: var(--muted); }
+.price-history .ph-period { font-weight: 650; color: var(--ink); margin-bottom: 2px; }
+.price-history .ph-plot { position: relative; height: clamp(185px, 40vw, 260px); }
+.price-history .ph-prices summary {
+  color: var(--green);
+  font-weight: 650;
+  min-height: 42px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+.price-history .ph-scroll {
+  max-height: 15rem;
+  overflow: auto;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.price-history table { width: 100%; border-spacing: 0; font: inherit; }
+.price-history th, .price-history td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.price-history tbody th { font-weight: 400; }
+.price-history th:last-child, .price-history td { text-align: right; }
+.price-history thead th { position: sticky; top: 0; background: var(--wash); }
+.price-history tbody tr:last-child > * { border-bottom: none; }
+
+/* Use the width inside the panel. Four, six and twelve columns divide
+   the year evenly and give each month a full tap target. */
+.price-history .ph-season {
+  container-type: inline-size;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.price-history .ph-months {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 10px 0 6px;
+}
+@container (min-width: 282px) {
+  .price-history .ph-months { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container (min-width: 570px) {
+  .price-history .ph-months { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+}
+.price-history .ph-months label { position: relative; border-radius: 6px; }
+.price-history .ph-months input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.price-history .ph-mark {
+  display: grid;
+  grid-template-rows: 36px auto;
+  align-items: end;
+  text-align: center;
+  border-radius: 6px;
+  padding-top: 3px;
+}
+.price-history .ph-bar {
+  background: #687f75;
+  margin: 0 12%;
+  min-height: 3px;
+  border-radius: 3px 3px 0 0;
+}
+.price-history .ph-cheap { background: var(--down); }
+.price-history .ph-dear { background: var(--up); }
+.price-history .ph-missing { background: none; border-top: 2px dashed var(--muted); }
+.price-history .ph-month { padding: 3px 0; border-radius: 5px; }
+.price-history .ph-months input:checked + .ph-mark .ph-month {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 650;
+}
+.price-history .ph-readout { color: var(--muted); font-weight: 600; }
+@media (forced-colors: active) {
+  .price-history button[aria-pressed="true"],
+  .price-history .ph-months input:checked + .ph-mark .ph-month { border: 2px solid Highlight; }
+  .price-history .ph-bar { background: CanvasText; forced-color-adjust: none; }
+}

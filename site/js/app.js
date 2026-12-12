@@ -1,924 +1,437 @@
-/* T&T Produce Prices — reads site/data/summary.json for the market board
-   and lazily fetches site/data/history.json the first time a chart opens.
+/* The report is read-only. Keep the user's filters, open panels and range
+   choices separate from the data so regrouping never changes a price. */
+(function () {
+  "use strict";
 
-   Written to survive hostile conditions: hand-edited source data is always
-   HTML-escaped, every fetch failure shows a message instead of a blank
-   page, Chart.js loads lazily so a blocked CDN can't take down the price
-   board, and no syntax newer than ~2017 is used so older phones still
-   render prices. */
-
-let summary = null;
-let history = null;
-let historyPromise = null;   // reset to null on failure so a retry can work
-let chartJsPromise = null;
-const charts = {};           // commodity id -> Chart instance
-
-const $ = function (sel) { return document.querySelector(sel); };
-const state = { query: "", category: null, perLb: false, view: "tiers" };
-
-/* Retail vendors and farmers price per pound, NAMIS reports per Kg, so the
-   site can show either. Only weighed items convert — prices per bundle,
-   bag or 100's mean the same in any unit. */
-const LB_PER_KG = 2.20462;
-function isWeighed(c) { return c.unit === "Kg"; }
-function displayPrice(c, perUnit) {
-  return state.perLb && isWeighed(c) ? perUnit / LB_PER_KG : perUnit;
-}
-function displayUnit(c) {
-  return state.perLb && isWeighed(c) ? "lb" : c.unit;
-}
-
-/* Trini market names — visitors search what they call it at the market,
-   the official NAMIS name wins. Keys are what people type. */
-const SYNONYMS = {
-  "fig": "banana",
-  "green fig": "banana",
-  "okra": "ochro",
-  "okro": "ochro",
-  "eggplant": "melongene",
-  "baigan": "melongene",
-  "aubergine": "melongene",
-  "papaya": "paw paw",
-  "chayote": "christophene",
-  "cho cho": "christophene",
-  "karela": "caraillie",
-  "caraille": "caraillie",
-  "taro": "dasheen",
-  "scallion": "chive",
-};
-
-function esc(value) {
-  return String(value).replace(/[&<>"']/g, function (ch) {
-    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
-  });
-}
-
-/* Bare "$" — the header tagline and footer say prices are TT dollars. */
-const fmtPrice = function (p) { return "$" + p.toFixed(2); };
-const fmtDate = function (iso) {
-  return new Date(iso + "T12:00:00").toLocaleDateString("en-TT", {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
-  });
-};
-const fmtDateShort = function (iso) {
-  return new Date(iso + "T12:00:00").toLocaleDateString("en-TT", {
-    day: "numeric", month: "short",
-  });
-};
-
-const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS_LONG = ["January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"];
-
-/* Axis labels stay short so a phone-width chart fits several without
-   overlapping: "2026-06-09" -> "9 Jun", "2026-06" -> "Jun ’26". */
-function fmtAxisDate(key) {
-  const p = key.split("-");
-  if (p.length === 3) return parseInt(p[2], 10) + " " + MONTHS_SHORT[p[1] - 1];
-  return MONTHS_SHORT[p[1] - 1] + " ’" + p[0].slice(2);
-}
-
-/* Tooltips have room for the full date: "Tuesday 9 June 2026" / "June 2026". */
-function fmtTooltipDate(key) {
-  return key.split("-").length === 3
-    ? fmtDate(key)
-    : MONTHS_LONG[key.split("-")[1] - 1] + " " + key.slice(0, 4);
-}
-
-/* ~64px per "Jun ’26" label; below 4 ticks the chart stops reading as a
-   timeline, above 8 desktop labels start to touch. */
-function maxTicksFor(width) {
-  return Math.max(4, Math.min(8, Math.floor(width / 64)));
-}
-
-/* Trinidad runs on UTC-4 with no daylight saving, so "today at the market"
-   is a fixed clock shift — no locale or timezone-database traps. */
-function trinidadToday() {
-  const t = new Date(Date.now() - 4 * 3600 * 1000);
-  return Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
-}
-
-/* Weekdays strictly between the report date and today. 0 is normal (today's
-   report just isn't due yet); 1+ means a whole market day passed with no
-   report — public holiday, market closure, or the data source is behind. */
-function missedMarketDays(reportIso) {
-  const today = trinidadToday();
-  let missed = 0;
-  for (let day = new Date(reportIso + "T00:00:00Z").getTime() + 86400000;
-       day < today; day += 86400000) {
-    const dow = new Date(day).getUTCDay();
-    if (dow >= 1 && dow <= 5) missed++;
-  }
-  return missed;
-}
-
-function init() {
-  // "no-cache" = revalidate with the server (a cheap 304 when unchanged),
-  // never trust heuristic caching — prices change every market day.
-  fetch("data/summary.json", { cache: "no-cache" })
-    .then(function (r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
-    })
-    .then(function (data) {
-      summary = data;
-      $("#report-date").textContent = "Prices for " + fmtDate(summary.report_date);
-      $("#generated-at").textContent = "Page data generated " +
-        new Date(summary.generated_at).toLocaleString("en-TT") + ".";
-      renderStaleNote();
-      initChips();
-      renderMovers();
-      renderList();
-      updateStickyOffset();   // chips are in the DOM now, so the bar's full height
-      $("#search").addEventListener("input", function (e) {
-        state.query = e.target.value.trim().toLowerCase();
-        renderList();
-      });
-      // Shared links land here: #carrot opens the carrot panel directly.
-      applyHash();
-      window.addEventListener("hashchange", applyHash);
-    })
-    .catch(function () {
-      $("#report-date").innerHTML =
-        'Couldn’t load today’s prices — please check your ' +
-        'connection and <a href="" style="color:#fff">try again</a>.';
-    });
-}
-
-/* The per-Kg / per-lb segmented control. The choice is wired up before the
-   data arrives (init's fetch is still in flight) and remembered across
-   visits; localStorage can throw in private browsing, hence the try/catch. */
-function initUnitToggle() {
-  const kgBtn = $("#unit-kg");
-  const lbBtn = $("#unit-lb");
-  // A visitor can briefly get cached HTML with fresh JS right after a
-  // deploy; missing buttons must cost them the toggle, not the whole site.
-  if (!kgBtn || !lbBtn) return;
-  function setPerLb(perLb) {
-    // Re-clicking the pressed button is a no-op — without this guard it
-    // would pointlessly re-render and close every open panel.
-    if (perLb === state.perLb) return;
-    state.perLb = perLb;
-    kgBtn.setAttribute("aria-pressed", String(!perLb));
-    lbBtn.setAttribute("aria-pressed", String(perLb));
-    try { localStorage.setItem("priceUnit", perLb ? "lb" : "kg"); } catch (e) {}
-    // Re-render everything that shows a price. Open panels close; the
-    // visitor just changed how all prices read, so a redraw reads as
-    // expected, not as data loss.
-    if (summary) {
-      renderMovers();
-      renderList();
-    }
-  }
-  kgBtn.addEventListener("click", function () { setPerLb(false); });
-  lbBtn.addEventListener("click", function () { setPerLb(true); });
-  let saved = null;
-  try { saved = localStorage.getItem("priceUnit"); } catch (e) {}
-  if (saved === "lb") setPerLb(true);
-}
-
-/* The "Show" view toggle: Best buys (deal tiers) / By type (produce
-   category) / A–Z. Display only — it regroups the same loaded data and never
-   touches summary.commodities. Wired before the data arrives and remembered
-   across visits, like the unit toggle. */
-const VIEWS = ["tiers", "type", "name"];
-function initViewControl() {
-  const btns = { tiers: $("#view-tiers"), type: $("#view-type"), name: $("#view-az") };
-  // Cached HTML with fresh JS right after a deploy: missing buttons must cost
-  // the visitor the toggle, not the whole page.
-  if (!btns.tiers || !btns.type || !btns.name) return;
-  function paint(view) {
-    VIEWS.forEach(function (v) {
-      btns[v].setAttribute("aria-pressed", String(v === view));
-    });
-  }
-  function setView(view) {
-    if (view === state.view) return;   // no-op re-click, like the unit toggle
-    state.view = view;
-    paint(view);
-    try { localStorage.setItem("view", view); } catch (e) {}
-    if (summary) renderList();
-  }
-  VIEWS.forEach(function (v) {
-    btns[v].addEventListener("click", function () { setView(v); });
-  });
-  let saved = null;
-  try { saved = localStorage.getItem("view"); } catch (e) {}
-  if (VIEWS.indexOf(saved) !== -1) { state.view = saved; paint(saved); }
-}
-
-function byName(a, b) { return a.name.localeCompare(b.name); }
-
-/* The "Best buys" tiers, in shopper-priority order. Each commodity carries
-   its own tier key (computed in build_site_data.py from harvest volume +
-   price band); empty tiers are skipped at render time, so the page only
-   shows the tiers that actually apply this month. */
-const TIERS = [
-  { key: "peak-steal", title: "Peak-season steals",
-    blurb: "In season and priced below their usual level." },
-  { key: "in-season", title: "In season now",
-    blurb: "Freshly in season at everyday prices." },
-  { key: "in-demand", title: "In season, in demand",
-    blurb: "In season but selling above their usual price." },
-  { key: "oos-bargain", title: "Out-of-season bargains",
-    blurb: "Past their local season but going cheap — often imported." },
-  { key: "oos-scarce", title: "Off-season &amp; limited",
-    blurb: "Past their local season and scarce or pricey — often imported." },
-  { key: "not-at-market", title: "Not at the market today",
-    blurb: "No price posted today; showing the last known price." },
-];
-
-/* A quiet "peak harvest" tag for the months a crop is at its most abundant
-   (top third of its own year by wholesale volume). Shown in every view so the
-   volume signal survives switching away from the tiers. */
-function peakBadge(c) {
-  // role="img" + aria-label so screen readers get the meaning, not a bare
-  // "peak harvest" fragment — the only badge that was missing a label. The
-  // visible word stays; the open panel carries the plain-English gloss.
-  return c.harvest === "peak"
-    ? '<span class="tag-peak" role="img" aria-label="peak harvest — ' +
-      'this crop is at its most plentiful time of year">peak harvest</span>'
-    : "";
-}
-
-/* Section headings pin just under the sticky search bar, so their offset has
-   to match the bar's real height — which changes when the category chips wrap
-   on a narrow phone, and again at the desktop breakpoint where the row
-   collapses to one line. Measured here and handed to the CSS as a custom
-   property; recomputed on resize. */
-function updateStickyOffset() {
-  const controls = document.querySelector(".controls");
-  if (!controls) return;
-  document.documentElement.style.setProperty(
-    "--stick-top", controls.offsetHeight + "px");
-}
-
-function renderStaleNote() {
-  const missed = missedMarketDays(summary.report_date);
-  if (missed < 1) return;
-  const note = $("#stale-note");
-  note.hidden = false;
-  note.textContent = "That report is " + missed + " market day" +
-    (missed === 1 ? "" : "s") + " old — the market may have been closed " +
-    "(public holiday), or no newer report has been published yet. " +
-    "These are the latest prices available.";
-}
-
-/* Make an item visible (clearing any search/filter that hides it), open its
-   detail panel, and scroll it into view. Used by mover cards and #hash links. */
-function revealItem(id) {
-  // Check the id is real BEFORE touching anything: a junk hash (mistyped
-  // shared link) must not wipe the visitor's search or category filter.
-  const known = summary.commodities.some(function (c) { return c.id === id; });
-  if (!known) return;
-  let row = document.getElementById("item-" + id);
-  if (!row) {
-    state.query = "";
-    state.category = null;
-    $("#search").value = "";
-    initChips();
-    renderList();
-    row = document.getElementById("item-" + id);
-  }
-  if (!row) return;
-  const btn = row.querySelector(".item-row");
-  if (btn.getAttribute("aria-expanded") !== "true") btn.click();
-  // Hand keyboard/screen-reader focus to the row, so a shared link is
-  // announced (name, price, expanded state) instead of leaving focus
-  // stranded at the top of the page. Old browsers that don't understand
-  // preventScroll just focus-and-jump, which is fine.
-  btn.focus({ preventScroll: true });
-  row.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function applyHash() {
-  let id = "";
-  try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
-  if (id) revealItem(id);
-}
-
-function initChips() {
-  const box = $("#chips");
-  const all = ["All"].concat(summary.categories);
-  box.innerHTML = "";
-  all.forEach(function (cat) {
-    const b = document.createElement("button");
-    b.className = "chip";
-    b.textContent = cat;
-    b.dataset.cat = cat;
-    b.setAttribute("aria-pressed", String(cat === "All"));
-    b.addEventListener("click", function () {
-      state.category = cat === "All" ? null : cat;
-      // Update pressed states in place so keyboard focus stays on the chip.
-      box.querySelectorAll(".chip").forEach(function (x) {
-        x.setAttribute("aria-pressed",
-          String(x.dataset.cat === (state.category || "All")));
-      });
-      renderList();
-    });
-    box.appendChild(b);
-  });
-}
-
-function renderMovers() {
-  const moved = summary.commodities
-    .filter(function (c) { return typeof c.price_change === "number" && c.price_change !== 0; })
-    .sort(function (a, b) { return Math.abs(b.price_change) - Math.abs(a.price_change); })
-    .slice(0, 6);
-  if (!moved.length) return;
-  const box = $("#movers");
-  box.hidden = false;
-  box.innerHTML = "";
-  moved.forEach(function (c) {
-    const el = document.createElement("button");
-    el.className = "mover";
-    el.innerHTML = "<b>" + esc(c.name) + "</b>" + changeBadge(c) +
-      " " + fmtPrice(displayPrice(c, c.price)) + " / " + esc(displayUnit(c));
-    el.addEventListener("click", function () { revealItem(c.id); });
-    box.appendChild(el);
-  });
-}
-
-function changeBadge(c) {
-  // A change the build deliberately withheld: the source's previous price
-  // contradicted our own record (or sat far outside the item's usual range),
-  // so a move computed from it would fight the chart. Stay neutral instead.
-  if (c.price_change_hidden) {
-    return ' <span class="chg same" role="img" ' +
-      'aria-label="day-to-day change hidden — the source figure looked ' +
-      'unreliable">–</span>';
-  }
-  if (typeof c.price_change !== "number") {
-    // Priced today but nothing to compare against (no price last market day).
-    if (c.price !== null) {
-      return ' <span class="chg same" role="img" ' +
-        'aria-label="no previous-day price to compare">–</span>';
-    }
-    return "";
-  }
-  // A real 1¢/Kg change rounds to 0.00 in lb mode; "<0.01" keeps the
-  // number from contradicting its own arrow. Screen readers skip the "<"
-  // symbol at default verbosity, so the spoken label spells it out.
-  let amt = Math.abs(displayPrice(c, c.price_change)).toFixed(2);
-  let spoken = "$" + amt;
-  if (Number(amt) === 0) {
-    amt = "&lt;0.01";   // entity: amt lands in innerHTML
-    spoken = "less than $0.01";
-  }
-  if (c.price_change > 0) {
-    return ' <span class="chg up" role="img" aria-label="up ' + spoken +
-      ' since last market day">▲ ' + amt + "</span>";
-  }
-  if (c.price_change < 0) {
-    return ' <span class="chg down" role="img" aria-label="down ' + spoken +
-      ' since last market day">▼ ' + amt + "</span>";
-  }
-  return ' <span class="chg same" role="img" aria-label="unchanged since ' +
-    'last market day">●</span>';
-}
-
-/* The data values stay "low"/"high"/"typical" (they're also the CSS
-   hooks); the visible words deliberately avoid any time reference —
-   "for the year" kept being read as "this calendar year". The badge is
-   quartile-based, so "than usual" is also the more honest claim. */
-const LEVEL_WORDS = {
-  low: "cheaper than usual",
-  high: "costlier than usual",
-  typical: "typical",
-};
-
-/* Price-context pill. Quiet by design: a typical price gets no pill (most
-   items most days), so the pills that do appear mean something. */
-function levelBadge(c) {
-  if (c.price_level !== "low" && c.price_level !== "high") return "";
-  return '<div class="level ' + c.price_level + '">' +
-    LEVEL_WORDS[c.price_level] + "</div>";
-}
-
-/* "In shops and markets" — the monthly NAMDEVCO retail survey, shown as
-   its own short paragraph inside the open panel (sharing the wholesale
-   facts paragraph read as information whiplash). The survey month rides
-   inside the sentence so the freshness caveat can't be skimmed past, and
-   the wording never implies a wholesale comparison for items the data
-   can't honestly compare (the build only emits per-Kg retail where both
-   sides weigh). */
-const OUTLET_NAMES = {
-  farmers_markets: "farmers’ markets",
-  municipal_markets: "municipal markets",
-  vege_marts: "vege-marts",
-  supermarkets: "supermarkets",
-};
-/* Leading with the thing being priced ("a pack typically costs…") is what
-   makes counted units self-explanatory: a pack or bundle is NAMDEVCO's
-   size, not a weight, so the Kg/lb toggle can't apply to it. */
-const RETAIL_UNIT_NOUNS = {
-  "Each": "each one", "Bundle": "a bundle", "Head": "a head", "Pack": "a pack",
-};
-
-function monthsApart(ym, laterYmd) {
-  return (parseInt(laterYmd.slice(0, 4), 10) * 12 + parseInt(laterYmd.slice(5, 7), 10))
-    - (parseInt(ym.slice(0, 4), 10) * 12 + parseInt(ym.slice(5, 7), 10));
-}
-
-function retailSentence(c) {
-  const r = c.retail;
-  if (!r || !summary.retail_month) return "";
-  const monthLabel = MONTHS_LONG[summary.retail_month.split("-")[1] - 1] +
-    " " + summary.retail_month.slice(0, 4);
-  // Weighed retail follows the visitor's Kg/lb toggle — including items
-  // the survey prices per lb while the market sells by bundle or count
-  // (kind "native", unit "lb"): a pound is a weight wherever it appears.
-  const weighed = r.kind === "kg" || r.unit === "lb";
-  const fmt = function (v) {
-    if (!weighed) return fmtPrice(v);
-    const perLbVal = r.kind === "kg" ? v / LB_PER_KG : v;
-    return fmtPrice(state.perLb ? perLbVal : perLbVal * LB_PER_KG);
+  const $ = id => document.getElementById(id);
+  const panels = new Map(); // visible commodity id -> range and cleanup callback
+  const tiers = [
+    ["peak-steal", "In-season deals", "Below the usual price"],
+    ["oos-bargain", "Off-season deals", "Below the usual price"],
+    ["in-season", "In season", "At typical prices"],
+    ["in-demand", "In season, higher prices", "Above the usual price"],
+    ["oos-scarce", "Off season", "Typical or higher prices"],
+    ["unknown", "Other posted prices", "Limited price history"]
+  ];
+  const outlets = {
+    farmers_markets: "Farmers’ markets", municipal_markets: "Municipal markets",
+    vege_marts: "Vege-marts", supermarkets: "Supermarkets"
   };
-  const noun = weighed
-    ? (state.perLb ? "a pound" : "a kilo")
-    : (RETAIL_UNIT_NOUNS[r.unit] || "a " + esc(String(r.unit).toLowerCase()));
+  const viewButtons = document.querySelectorAll("[data-view]");
+  let report, perLb = false, view = "tiers";
+  let category = "", query = "", acrossCategories = 0;
 
-  let s;
-  if (r.wide) {
-    // Outlets disagree too much for one "typical" number to be honest.
-    s = "In shops and markets, " + noun + " can cost anywhere from " +
-      fmt(r.cheap.price) + " at " + OUTLET_NAMES[r.cheap.at] + " to " +
-      fmt(r.dear.price) + " at " + OUTLET_NAMES[r.dear.at] + ".";
-  } else if (r.cheap && r.dear) {
-    s = "In shops and markets, " + noun + " typically costs around " +
-      fmt(r.price) + ", ranging from " + fmt(r.cheap.price) + " at " +
-      OUTLET_NAMES[r.cheap.at] + " to " + fmt(r.dear.price) + " at " +
-      OUTLET_NAMES[r.dear.at] + ".";
-  } else {
-    s = "In shops and markets, " + noun + " typically costs around " +
-      fmt(r.price) + ".";
+  function add(parent, tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return parent.appendChild(node);
   }
-  s += " NAMDEVCO shop survey, " + monthLabel + ".";
-  if (monthsApart(summary.retail_month, summary.report_date) >= 2) {
-    s += " That’s the newest shop survey published so far.";
-  }
-  return s;
-}
 
-function matches(c) {
-  if (state.category && c.category !== state.category) return false;
-  if (!state.query) return true;
-  const name = c.name.toLowerCase();
-  if (name.includes(state.query)) return true;
-  for (const key in SYNONYMS) {
-    if (key.startsWith(state.query) || state.query.startsWith(key)) {
-      if (name.includes(SYNONYMS[key])) return true;
+  function icon(parent, symbol, extra) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "icon " + (extra || ""));
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(ns, "use");
+    use.setAttribute("href", "#" + symbol);
+    svg.appendChild(use);
+    parent.appendChild(svg);
+  }
+
+  function date(iso, full) {
+    const withYear = full || iso.slice(0, 4) !== report.report_date.slice(0, 4);
+    return new Date(iso + "T12:00:00").toLocaleDateString("en-TT", {
+      day: "numeric", month: "short", year: withYear ? "numeric" : undefined
+    });
+  }
+
+  function renderReport() {
+    const iso = report.report_date;
+    $("report-date").textContent = date(iso, true);
+    // Count elapsed weekdays in Trinidad (UTC−4). A holiday can also
+    // explain a gap, so don't claim that a report is overdue.
+    const today = new Date(Date.now() - 4 * 3600000).toISOString().slice(0, 10);
+    let gap = false;
+    for (let day = Date.parse(iso) + 86400000; day < Date.parse(today); day += 86400000) {
+      const weekday = new Date(day).getUTCDay();
+      if (weekday > 0 && weekday < 6) { gap = true; break; }
     }
-  }
-  return false;
-}
-
-function renderItems(list, items) {
-  items.forEach(function (c) { list.appendChild(renderItem(c)); });
-}
-
-function categoryHead(text, count) {
-  const h = document.createElement("h2");
-  h.className = "category-head";
-  h.textContent = text;
-  if (typeof count === "number") {
-    const c = document.createElement("span");
-    c.className = "count";          // CSS ::before supplies the "·" separator
-    c.textContent = count;
-    h.appendChild(c);
-  }
-  return h;
-}
-
-/* One <section> per group so its heading sticks within its own bounds and
-   hands off to the next, instead of a flat list of sticky siblings all
-   stacking at the same top edge. */
-function sectionWith(head, items) {
-  const section = document.createElement("section");
-  section.className = "section";
-  section.appendChild(head);
-  renderItems(section, items);
-  return section;
-}
-
-/* "By type": the produce categories in the market's own order, with each
-   category's items sorted alphabetically. */
-function renderByType(list, items) {
-  let shown = 0;
-  summary.categories.forEach(function (cat) {
-    const group = items.filter(function (c) { return c.category === cat; });
-    if (!group.length) return;
-    group.sort(byName);
-    list.appendChild(sectionWith(categoryHead(cat, group.length), group));
-    shown += group.length;
-  });
-  return shown;
-}
-
-function tierHead(tier, count) {
-  const head = document.createElement("div");
-  head.className = "tier-head";
-  head.innerHTML = "<h2>" + tier.title +
-    (typeof count === "number" ? '<span class="count">' + count + "</span>" : "") +
-    "</h2><p>" + tier.blurb + "</p>";
-  return head;
-}
-
-/* "Best buys": each tier in priority order, empty tiers skipped. Every tier
-   leads with its peak-harvest items, then falls back to alphabetical. */
-function renderTiers(list, items) {
-  let shown = 0;
-  TIERS.forEach(function (tier) {
-    const inTier = items.filter(function (c) { return c.tier === tier.key; });
-    if (!inTier.length) return;
-    inTier.sort(function (a, b) {
-      const ap = a.harvest === "peak" ? 0 : 1, bp = b.harvest === "peak" ? 0 : 1;
-      return ap !== bp ? ap - bp : byName(a, b);
-    });
-    list.appendChild(sectionWith(tierHead(tier, inTier.length), inTier));
-    shown += inTier.length;
-  });
-  return shown;
-}
-
-function renderList() {
-  const list = $("#list");
-  // Charts on wiped canvases would linger in Chart.js's registry.
-  Object.keys(charts).forEach(function (id) {
-    charts[id].destroy();
-    delete charts[id];
-  });
-  list.innerHTML = "";
-  const visible = summary.commodities.filter(matches);
-  let shown;
-  if (state.view === "name") {
-    renderItems(list, visible.slice().sort(byName));
-    shown = visible.length;
-  } else if (state.view === "type") {
-    shown = renderByType(list, visible);
-  } else {
-    shown = renderTiers(list, visible);
-  }
-  $("#empty").hidden = shown > 0;
-  $("#status").textContent = shown + " item" + (shown === 1 ? "" : "s") + " shown";
-}
-
-function renderItem(c) {
-  const div = document.createElement("div");
-  div.className = "item";
-  div.id = "item-" + c.id;
-
-  let priceHtml;
-  if (c.price !== null) {
-    priceHtml = '<div class="price-now">' + fmtPrice(displayPrice(c, c.price)) +
-      "</div>" +
-      '<div class="price-unit">per ' + esc(displayUnit(c)) + changeBadge(c) +
-      "</div>" +
-      // In the tiers, the tier itself already says cheaper/dearer-than-usual,
-      // so the pill is redundant; the by-type and A–Z views still show it.
-      (state.view === "tiers" ? "" : levelBadge(c));
-  } else {
-    // traded=true with no price happens: some items sell on volume with no
-    // posted price that day.
-    const label = c.traded ? "no price posted" : "not traded";
-    priceHtml = c.last_traded
-      ? '<div class="not-traded">' + label + " —<br>" +
-        fmtPrice(displayPrice(c, c.last_traded.price)) + " on " +
-        fmtDateShort(c.last_traded.date) + "</div>"
-      : '<div class="not-traded">' + label + " recently</div>";
+    $("stale-note").hidden = !gap;
+    if (gap) $("stale-note").textContent = (Date.parse(today) - Date.parse(iso)) / 86400000 + " days old";
+    $("report-info").textContent = report.market + ". " +
+      (gap ? "No newer report is available here. Holidays, market closures or publication delays can cause gaps."
+           : "Reports normally appear on weekdays when the market is open.");
+    $("generated-at").textContent = "Data prepared " +
+      new Date(report.generated_at).toLocaleString("en-TT") + ".";
+    $("comparison").textContent = "Changes are in TT dollars per selling unit, compared with " +
+      date(report.previous_date, true) + ". An upward arrow means a higher price. A downward arrow means a lower price. A dash means there’s no reliable comparison.";
   }
 
-  div.innerHTML =
-    '<button class="item-row" aria-expanded="false">' +
-    '<span class="item-name"><b>' + esc(c.name) + "</b><small>" +
-    esc(c.category) + '</small>' + peakBadge(c) + "</span>" +
-    '<span class="item-price">' + priceHtml + "</span></button>";
-
-  div.querySelector(".item-row").addEventListener("click", function () {
-    toggleDetail(div, c);
-  });
-  return div;
-}
-
-function loadChartJs() {
-  if (typeof Chart !== "undefined") return Promise.resolve();
-  if (!chartJsPromise) {
-    chartJsPromise = new Promise(function (resolve, reject) {
-      const s = document.createElement("script");
-      s.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js";
-      s.onload = resolve;
-      s.onerror = function () {
-        chartJsPromise = null;  // allow retry on the next tap
-        reject(new Error("Chart.js failed to load"));
-      };
-      document.head.appendChild(s);
-    });
-  }
-  return chartJsPromise;
-}
-
-function loadHistory() {
-  if (history) return Promise.resolve(history);
-  if (!historyPromise) {
-    historyPromise = fetch("data/history.json", { cache: "no-cache" })
-      .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then(function (data) {
-        history = data;
-        return data;
-      })
-      .catch(function (err) {
-        historyPromise = null;  // a later tap retries instead of re-failing
-        throw err;
-      });
-  }
-  return historyPromise;
-}
-
-function toggleDetail(div, c) {
-  const btn = div.querySelector(".item-row");
-  const open = btn.getAttribute("aria-expanded") === "true";
-  if (open) {
-    if (charts[c.id]) {
-      charts[c.id].destroy();
-      delete charts[c.id];
-    }
-    const d = div.querySelector(".detail");
-    if (d) d.remove();
-    btn.setAttribute("aria-expanded", "false");
-    // Only un-claim the address bar if this item is the one it points at.
-    // window.history, NOT history — our price-history variable shadows it.
-    if (location.hash === "#" + encodeURIComponent(c.id)) {
-      window.history.replaceState(null, "", location.pathname + location.search);
-    }
-    return;
-  }
-  btn.setAttribute("aria-expanded", "true");
-  // replaceState (not location.hash=) so opening items doesn't bury the
-  // visitor's back button under one history entry per tap.
-  window.history.replaceState(null, "", "#" + encodeURIComponent(c.id));
-
-  const detail = document.createElement("div");
-  detail.className = "detail";
-  // Whole pounds for volume: 2,503.83 Kg of tomatoes is a meaningful
-  // figure, 5,519.97 lb pretends to a precision the conversion doesn't have.
-  const vol = state.perLb && isWeighed(c)
-    ? Math.round(c.volume * LB_PER_KG)
-    : c.volume;
-  let facts = c.volume !== null
-    ? "Volume today: " + vol.toLocaleString() + " " + esc(displayUnit(c)) + "."
-    : "No volume recorded today.";
-  if (typeof c.year_low === "number" && typeof c.year_high === "number") {
-    // "Monthly averages ranged", not "prices ranged": today's daily price
-    // can legitimately sit outside the band, and on ~17 of 77 items it
-    // does — wording that claims a hard range would look like broken data.
-    facts += " Monthly averages over the past 12 months ranged " +
-      fmtPrice(displayPrice(c, c.year_low)) + "–" +
-      fmtPrice(displayPrice(c, c.year_high)) +
-      (LEVEL_WORDS[c.price_level]
-        ? " — today’s price is " + LEVEL_WORDS[c.price_level] + "."
-        : ".");
-  }
-  // The "peak harvest" tag on the row is deliberately quiet; the panel is
-  // where its meaning gets spelled out in plain English (and on touch, where
-  // a hover tooltip never fires). Phrased as availability, not price.
-  if (c.harvest === "peak") {
-    facts += " It’s peak harvest right now — one of the most plentiful " +
-      "months of the year for this crop.";
-  }
-  const shops = retailSentence(c);
-  detail.innerHTML =
-    '<p class="facts">' + facts + "</p>" +
-    (shops ? '<p class="facts">' + shops + "</p>" : "") +
-    '<div class="ranges" role="group" aria-label="Chart range"></div>' +
-    '<div class="chart-box"><canvas role="img" aria-label="Price history ' +
-    "chart for " + esc(c.name) + '"></canvas></div>' +
-    '<p class="chart-note"></p>' +
-    '<div class="seasonality" hidden></div>';
-  div.appendChild(detail);
-
-  Promise.all([loadHistory(), loadChartJs()])
-    .then(function () {
-      // The visitor may have collapsed the panel or searched (wiping the
-      // list) while we were fetching.
-      if (detail.isConnected) {
-        buildRanges(detail, c);
-        renderSeasonality(detail, c);
-      }
-    })
-    .catch(function () {
-      if (detail.isConnected) {
-        detail.querySelector(".chart-box").innerHTML =
-          '<p class="facts">Couldn’t load the price history — ' +
-          "check your connection, close this and tap again.</p>";
-      }
-    });
-}
-
-function buildRanges(detail, c) {
-  const h = history[c.id] || {};
-  const monthly = Object.entries(h.monthly || {});
-  const daily = Object.entries(h.daily || {});
-  const ranges = [];
-  if (daily.length) ranges.push({ label: "Recent", pts: daily, note: "Daily wholesale prices." });
-  if (monthly.length) {
-    ranges.push({ label: "1Y", pts: monthly.slice(-12), note: "Monthly average prices." });
-    ranges.push({ label: "5Y", pts: monthly.slice(-60), note: "Monthly average prices." });
-    ranges.push({ label: "Max", pts: monthly, note: "Monthly averages since " + monthly[0][0].slice(0, 4) + "." });
-  }
-  if (!ranges.length) {
-    detail.querySelector(".ranges").remove();
-    detail.querySelector(".chart-box").innerHTML =
-      '<p class="facts">No price history available for this item yet.</p>';
-    return;
-  }
-  const box = detail.querySelector(".ranges");
-  ranges.forEach(function (r, i) {
-    const b = document.createElement("button");
-    b.className = "range-btn";
-    b.textContent = r.label;
-    b.setAttribute("aria-pressed", String(i === 0));
-    b.addEventListener("click", function () {
-      box.querySelectorAll(".range-btn").forEach(function (x) {
-        x.setAttribute("aria-pressed", "false");
-      });
-      b.setAttribute("aria-pressed", "true");
-      drawChart(detail, c, r);
-    });
-    box.appendChild(b);
-  });
-  drawChart(detail, c, ranges[0]);
-}
-
-/* Average each calendar month against its own year's mean, so 2008 and 2026
-   can sit in the same average without two decades of inflation drowning the
-   seasonal signal. Lenient on purpose: a crop like sorrel only trades
-   Oct–Jan, so short years and permanently-empty months are its normal
-   shape, not bad data — the real noise filter is requiring each month to
-   appear in 3+ years. Returns { months: 12 relative values (null where data
-   is thin), years: how many years contributed }, or null when there isn't
-   enough history to call anything a pattern. */
-function seasonalProfile(monthly) {
-  const byYear = {};
-  Object.keys(monthly).forEach(function (key) {
-    const year = key.slice(0, 4);
-    if (!byYear[year]) byYear[year] = [];
-    byYear[year].push({ month: Number(key.slice(5, 7)) - 1, price: monthly[key] });
-  });
-  const ratios = [];
-  for (let m = 0; m < 12; m++) ratios.push([]);
-  let years = 0;
-  Object.keys(byYear).forEach(function (year) {
-    const months = byYear[year];
-    if (months.length < 4) return;   // too few months to anchor a mean
-    let sum = 0;
-    months.forEach(function (x) { sum += x.price; });
-    const mean = sum / months.length;
-    if (!mean) return;
-    years++;
-    months.forEach(function (x) { ratios[x.month].push(x.price / mean); });
-  });
-  const profile = ratios.map(function (list) {
-    if (list.length < 3) return null;  // one odd year isn't a pattern
-    let sum = 0;
-    list.forEach(function (r) { sum += r; });
-    return sum / list.length;
-  });
-  const known = profile.filter(function (x) { return x !== null; });
-  if (known.length < 4) return null;
-  return { months: profile, years: years };
-}
-
-function renderSeasonality(detail, c) {
-  const result = seasonalProfile((history[c.id] || {}).monthly || {});
-  if (!result) return;
-  const profile = result.months;
-  const known = profile.filter(function (x) { return x !== null; });
-  const min = Math.min.apply(null, known);
-  const max = Math.max.apply(null, known);
-
-  const flat = max - min < 0.08;   // under ~8% swing isn't worth chasing
-  let text;
-  if (flat) {
-    text = esc(c.name) + " costs about the same all year round.";
-  } else {
-    text = "Usually cheapest in " + MONTHS_LONG[profile.indexOf(min)] +
-      ", priciest in " + MONTHS_LONG[profile.indexOf(max)] + ".";
-  }
-  if (known.length < 12) {
-    text += " Months without a bar are when it’s rarely sold.";
+  const unit = c => Market.unit(c.unit || c.kind, perLb);
+  const price = (c, value) => Market.money(Market.convert(c, value, perLb));
+  function quote(c, value) {
+    const label = unit(c);
+    return price(c, value) + (label === "each" ? " each" : " per " + label);
   }
 
-  /* Tooltip/aria phrasing for one month's relative price (null = no data). */
-  function monthHint(r) {
-    if (r === null) return "rarely sold";
-    const pct = Math.round((r - 1) * 100);
-    if (pct > 1) return "usually about " + pct + "% above the year’s average";
-    if (pct < -1) return "usually about " + -pct + "% below the year’s average";
-    return "usually about average";
-  }
-
-  const nowMonth = new Date().getMonth();
-  const box = detail.querySelector(".seasonality");
-  box.hidden = false;
-  box.innerHTML =
-    '<h3 class="season-head">Best time to buy</h3>' +
-    '<p class="season-text">' + text + " Based on " + result.years +
-    " years of monthly averages.</p>" +
-    '<div class="season-bars" role="img" aria-label="Seasonal price ' +
-    'pattern. ' + text + " Current month: " + MONTHS_LONG[nowMonth] +
-    ", " + monthHint(profile[nowMonth]) + '."></div>' +
-    '<div class="season-letters" aria-hidden="true"></div>';
-
-  const bars = box.querySelector(".season-bars");
-  const letters = box.querySelector(".season-letters");
-  profile.forEach(function (r, m) {
-    const bar = document.createElement("div");
-    bar.className = "season-bar";
-    if (r === null) {
-      bar.className += " none";
+  function change(parent, c, percent) {
+    const delta = c.price_change, hasPercent = Number.isFinite(percent);
+    const pill = add(parent, "span", "change");
+    let label;
+    if (c.price_change_hidden || !Number.isFinite(delta)) {
+      pill.textContent = "—";
+      label = c.price_change_hidden ? "Unreliable price change withheld" : "No previous price to compare";
+    } else if (delta === 0) {
+      pill.textContent = "Unchanged";
+      label = "Unchanged since " + date(report.previous_date);
     } else {
-      // Flat profiles still get mid-height bars instead of a 0-to-100
-      // exaggeration: scale relative to ±15% around the yearly mean.
-      const h = Math.max(8, Math.min(100, ((r - 0.85) / 0.3) * 100));
-      bar.style.height = h.toFixed(0) + "%";
-      if (!flat && r === min) bar.className += " cheap";
-      if (!flat && r === max) bar.className += " dear";
+      const up = delta > 0;
+      const sign = up ? "+" : "−";
+      const amount = price(c, Math.abs(delta));
+      const tiny = amount === "$0.00";
+      const text = tiny ? "<$0.01" : amount;
+      pill.classList.add(up ? "up" : "down");
+      icon(pill, up ? "up" : "down");
+      label = up ? "Up " : "Down ";
+      if (hasPercent) {
+        const pct = Math.abs(percent);
+        const percentage = (pct < 0.1 ? "<0.1" : Number(pct.toFixed(1))) + "%";
+        add(pill, "span", "", sign + percentage);
+        add(pill, "span", "", "· " + sign + text);
+        label += percentage + ", ";
+      } else pill.appendChild(document.createTextNode(text));
+      label += (tiny ? "less than $0.01" : amount) + " since " + date(report.previous_date);
     }
-    bar.title = MONTHS_LONG[m] +
-      (m === nowMonth ? " (this month): " : ": ") + monthHint(r);
-    bars.appendChild(bar);
-    const letter = document.createElement("span");
-    // Inner .lab exists so the current-month pill can hug the text instead
-    // of stretching across the whole flex column; .rest is the collapsible
-    // remainder narrow screens hide in CSS, falling back to a
-    // J F M A M J… strip instead of colliding.
-    letter.innerHTML = '<span class="lab">' + MONTHS_SHORT[m].charAt(0) +
-      '<span class="rest">' + MONTHS_SHORT[m].slice(1) + "</span></span>";
-    if (m === nowMonth) letter.className = "now";
-    letters.appendChild(letter);
-  });
-}
+    pill.setAttribute("role", "img");
+    pill.setAttribute("aria-label", label);
+    pill.title = label;
+  }
 
-function drawChart(detail, c, range) {
-  const canvas = detail.querySelector("canvas");
-  if (charts[c.id]) charts[c.id].destroy();
-  detail.querySelector(".chart-note").textContent =
-    range.note + " Prices in TT$ per " + displayUnit(c) + ".";
-  charts[c.id] = new Chart(canvas, {
-    type: "line",
-    data: {
-      labels: range.pts.map(function (p) { return p[0]; }),
-      datasets: [{
-        data: range.pts.map(function (p) { return displayPrice(c, p[1]); }),
-        borderColor: "#1d7a46",
-        backgroundColor: "rgba(29,122,70,0.08)",
-        fill: true,
-        pointRadius: range.pts.length > 60 ? 0 : 3,
-        borderWidth: 2,
-        tension: 0.25,
-        spanGaps: true,
-      }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      // Recompute the tick budget when the canvas changes size (phone
-      // rotation, window resize) so labels never crowd back in.
-      onResize: function (chart, size) {
-        chart.options.scales.x.ticks.maxTicksLimit = maxTicksFor(size.width);
-      },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            title: function (items) { return fmtTooltipDate(items[0].label); },
-            label: function (ctx) { return fmtPrice(ctx.parsed.y); },
-          },
-        },
-      },
-      scales: {
-        x: {
-          ticks: {
-            maxRotation: 0,
-            autoSkipPadding: 12,
-            maxTicksLimit: maxTicksFor(canvas.parentNode.clientWidth || 320),
-            // Category-scale callbacks receive the tick index, not the label.
-            callback: function (value) {
-              return fmtAxisDate(this.getLabelForValue(value));
-            },
-          },
-        },
-        y: { ticks: { callback: function (v) { return "$" + Number(v).toFixed(2); } } },
-      },
-    },
-  });
-}
+  function renderMovers() {
+    const moves = Market.movers(report.commodities);
+    $("show-movers").hidden = !moves.length;
+    $("movers-title").textContent = "Biggest percentage changes since " + date(report.previous_date);
+    const list = $("mover-list");
+    list.textContent = "";
+    moves.forEach(function (move) {
+      const c = move.item;
+      const card = add(list, "button", "mover");
+      add(card, "strong", "", c.name);
+      add(card, "span", "", quote(c, c.price));
+      change(card, c, move.percent);
+      card.onclick = () => reveal(c.id);
+    });
+  }
 
-initUnitToggle();
-initViewControl();
-window.addEventListener("resize", updateStickyOffset);
-init();
+  function retail(parent, r) {
+    if (!r || !report.retail_month) return;
+    const month = new Date(report.retail_month + "-01T12:00:00")
+      .toLocaleDateString("en-TT", { month: "long", year: "numeric" });
+    const box = add(parent, "section", "retail");
+    add(box, "h3", "", "Retail survey · " + month);
+    const prices = add(box, "dl");
+    function line(name, amount) {
+      const row = add(prices, "div");
+      add(row, "dt", "", name);
+      add(row, "dd", "", quote(r, amount));
+    }
+    if (!r.wide) line("Overall median", r.price);
+    [r.cheap, r.dear].forEach(function (outlet) {
+      if (outlet) line(outlets[outlet.at] + " median", outlet.price);
+    });
+    add(box, "p", "", "NAMDEVCO shop survey. Grades and package sizes may differ from wholesale.");
+  }
+
+  function volume(c) {
+    if (!Number.isFinite(c.volume)) return "Not recorded";
+    const amount = c.unit === "Kg" && perLb ? Math.round(c.volume * 2.20462) : c.volume;
+    const label = unit(c);
+    const noun = label === "100" ? (amount === 1 ? "lot of 100" : "lots of 100") :
+      (amount === 1 || label === "kg" || label === "lb" ? label : label + "s");
+    return amount.toLocaleString("en-TT") + " " + noun;
+  }
+
+  function showDetail(row, c, panel) {
+    const detail = add(row, "div", "detail");
+    detail.id = "detail-" + c.id;
+    const facts = add(detail, "div", "facts");
+    const box = add(facts, "section", "wholesale");
+    add(box, "h3", "", "Wholesale · " + date(report.report_date, true));
+    const line = add(box, "p");
+    if (c.price !== null) {
+      add(line, "strong", "", "TT" + quote(c, c.price));
+    } else {
+      line.textContent = c.traded ? "No price posted." : "Not traded.";
+      if (c.last_traded) {
+        add(box, "p", "", "Last quoted " + date(c.last_traded.date, true) + " at TT" + quote(c, c.last_traded.price) + ".");
+      }
+    }
+    add(box, "p", "", "Volume · " + volume(c));
+    if (Number.isFinite(c.year_low) && Number.isFinite(c.year_high)) {
+      add(box, "p", "", "Monthly averages over the previous 12 months ranged from " +
+        price(c, c.year_low) + " to " + quote(c, c.year_high) + ".");
+    }
+    if (c.harvest === "peak") add(box, "p", "", "Usually one of the most plentiful months for this crop.");
+    retail(facts, c.retail);
+    const graph = add(detail, "div", "graph");
+    const lb = perLb;
+    if (typeof PriceHistory !== "undefined") {
+      panel.cleanup = PriceHistory.mount(graph, c, {
+        reportDate: report.report_date, unit: unit(c),
+        convert: n => Market.convert(c, n, lb),
+        range: panel.range, onRange: range => { panel.range = range; }
+      });
+    } else {
+      add(graph, "p", "", "History is unavailable. Reload the page to try again.");
+    }
+  }
+
+  function hashId() {
+    try { return decodeURIComponent(location.hash.slice(1)); } catch (e) { return ""; }
+  }
+
+  function link(id) {
+    window.history.replaceState(null, "", location.pathname + location.search +
+      (id ? "#" + encodeURIComponent(id) : ""));
+  }
+
+  function toggle(row, button, c) {
+    if (panels.has(c.id)) {
+      const panel = panels.get(c.id);
+      if (panel.cleanup) panel.cleanup();
+      panels.delete(c.id);
+      button.setAttribute("aria-expanded", "false");
+      $("detail-" + c.id).remove();
+      if (hashId() === c.id) link("");
+    } else {
+      const panel = {};
+      panels.set(c.id, panel);
+      button.setAttribute("aria-expanded", "true");
+      link(c.id);
+      showDetail(row, c, panel);
+    }
+  }
+
+  function renderItem(parent, c) {
+    const row = add(parent, "div", "item");
+    row.id = "item-" + c.id;
+    const btn = add(row, "button", "item-row");
+    btn.setAttribute("aria-expanded", String(panels.has(c.id)));
+    const description = add(btn, "span", "description");
+    add(description, "strong", "", c.name);
+    const meta = add(description, "span", "meta");
+    add(meta, "span", "", c.category);
+    if (c.harvest === "peak" && c.price !== null) {
+      const tag = add(meta, "span", "peak");
+      icon(tag, "leaf");
+      tag.appendChild(document.createTextNode("Peak harvest"));
+    }
+    if (view !== "tiers" && (c.price_level === "low" || c.price_level === "high")) {
+      add(meta, "span", "level " + c.price_level, c.price_level === "low" ? "Below usual" : "Above usual");
+    }
+    const value = add(btn, "span", "value");
+    const current = c.price !== null;
+    const posted = current ? { date: report.report_date, price: c.price } : c.last_traded;
+    if (posted) {
+      add(value, "strong", "", price(c, posted.price));
+      add(value, "span", "", "per " + unit(c) + " · " + date(posted.date));
+    } else {
+      add(value, "span", "", "No recent price");
+    }
+    if (current) change(btn, c);
+    else {
+      row.classList.add("historical");
+      add(btn, "span", "missing", c.traded ? "No price posted" : "Not traded");
+    }
+    icon(btn, "arrow", "chevron");
+    btn.title = c.retail ? "Price history and retail survey" : "Price history";
+    add(btn, "span", "sr-only", btn.title);
+    btn.onclick = () => toggle(row, btn, c);
+    if (panels.has(c.id)) showDetail(row, c, panels.get(c.id));
+  }
+
+  // Keep last-known prices out of all current groups, including when an
+  // older summary still assigns them a deal tier.
+  function groups(rows) {
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const current = rows.filter(c => c.price !== null).sort(byName);
+    const old = rows.filter(c => c.price === null).sort(byName);
+    const sections = [];
+    if (view === "name") sections.push(["Posted prices", "", current]);
+    if (view === "type") {
+      report.categories.forEach(cat => sections.push([cat, "", current.filter(c => c.category === cat)]));
+    }
+    if (view === "tiers") {
+      const tierKey = c => c.price_level && tiers.some(t => t[0] === c.tier) ? c.tier : "unknown";
+      tiers.forEach(function (tier) {
+        const items = current.filter(c => tierKey(c) === tier[0]);
+        items.sort(function (a, b) {
+          return Number(b.harvest === "peak") - Number(a.harvest === "peak") || byName(a, b);
+        });
+        sections.push([tier[1], tier[2], items]);
+      });
+    }
+    sections.push(["Last quoted", "No price on " + date(report.report_date), old.filter(c => c.last_traded)]);
+    sections.push(["No recent price", "", old.filter(c => !c.last_traded)]);
+    return sections.filter(group => group[2].length);
+  }
+
+  function renderList() {
+    const all = report.commodities.filter(c => Market.matches(c, query));
+    const visible = all.filter(c => !category || c.category === category);
+    const ids = new Set(visible.map(c => c.id));
+    panels.forEach(function (panel, id) {
+      if (panel.cleanup) panel.cleanup();
+      if (!ids.has(id)) {
+        panels.delete(id);
+        if (hashId() === id) link("");
+      }
+    });
+    const list = $("list");
+    list.textContent = "";
+    $("category-label").textContent = category || "All categories";
+    $("clear").hidden = !category && !query;
+    $("status").textContent = visible.length + (visible.length === 1 ? " item" : " items") +
+      " · " + visible.filter(c => c.price !== null).length + " priced";
+    $("empty").hidden = visible.length > 0;
+    if (!visible.length) {
+      acrossCategories = all.length;
+      $("empty-label").textContent = "No matches" + (category ? " in " + category : "");
+      $("empty-hint").textContent = acrossCategories ? "There are matches in other categories." :
+        "Try a shorter name, like “yam” or “fig”.";
+      $("recover").textContent = acrossCategories ? "Search all categories (" + all.length + ")" : "Clear search";
+    }
+    groups(visible).forEach(function (group) {
+      const section = add(list, "section", "section");
+      const heading = add(section, "div", "section-heading");
+      const title = add(heading, "h2", "", group[0]);
+      add(title, "span", "count", " " + group[2].length);
+      if (group[1]) add(heading, "span", "blurb", group[1]);
+      const items = add(section, "div", "items");
+      group[2].forEach(c => renderItem(items, c));
+    });
+  }
+
+  function measure() {
+    const controls = document.querySelector(".controls");
+    document.documentElement.style.setProperty("--pinned", controls.offsetHeight + "px");
+  }
+
+  function filter() {
+    const results = $("results");
+    const controls = document.querySelector(".controls");
+    const scrolled = results.getBoundingClientRect().top < controls.offsetHeight;
+    query = $("search").value.trim();
+    category = $("category").value;
+    renderList();
+    measure();
+    // Keep focus in search (and the keyboard open). Don't jump when the
+    // user starts typing at the top of an already visible list.
+    if (scrolled || results.getBoundingClientRect().top + 150 > window.innerHeight) {
+      results.scrollIntoView({ block: "start" });
+    }
+  }
+
+  function resetFilters(clearSearch, clearCategory) {
+    if (clearSearch) $("search").value = "";
+    if (clearCategory) $("category").value = "";
+    $("search").focus({ preventScroll: true });
+    filter();
+  }
+
+  function reveal(id) {
+    if (!id || !report.commodities.some(c => c.id === id)) return;
+    if (!$("item-" + id)) resetFilters(true, true);
+    const row = $("item-" + id);
+    const btn = row.querySelector(".item-row");
+    if (!panels.has(id)) toggle(row, btn, report.commodities.find(c => c.id === id));
+    else link(id);
+    btn.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "start" });
+  }
+
+  function save(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* Private browsing */ }
+  }
+
+  function paintControls() {
+    $("unit-kg").setAttribute("aria-pressed", String(!perLb));
+    $("unit-lb").setAttribute("aria-pressed", String(perLb));
+    viewButtons.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.view === view)));
+  }
+
+  function setUnit(lb) {
+    if (lb === perLb) return;
+    perLb = lb;
+    save("priceUnit", lb ? "lb" : "kg");
+    paintControls();
+    renderMovers();
+    renderList();
+  }
+
+  function disclosure(id, target) {
+    $(id).onclick = function () {
+      $(target).hidden = !$(target).hidden;
+      $(id).setAttribute("aria-expanded", String(!$(target).hidden));
+    };
+  }
+
+  function init() {
+    report.commodities.forEach(c => { c.name = Market.name(c.name); });
+    renderReport();
+    report.categories.forEach(cat => $("category").add(new Option(cat, cat)));
+    try {
+      perLb = localStorage.getItem("priceUnit") === "lb";
+      const saved = localStorage.getItem("view");
+      if (["tiers", "type", "name"].indexOf(saved) !== -1) view = saved;
+    } catch (e) { /* Preferences are optional. */ }
+    paintControls();
+    $("search").oninput = filter;
+    $("category").onchange = filter;
+    $("clear").onclick = () => resetFilters(true, true);
+    $("recover").onclick = () => resetFilters(!acrossCategories, Boolean(acrossCategories));
+    $("unit-kg").onclick = () => setUnit(false);
+    $("unit-lb").onclick = () => setUnit(true);
+    viewButtons.forEach(function (btn) {
+      btn.onclick = function () {
+        if (view === btn.dataset.view) return;
+        view = btn.dataset.view;
+        save("view", view);
+        paintControls();
+        renderList();
+      };
+    });
+    disclosure("show-movers", "movers");
+    disclosure("show-guide", "guide");
+    renderMovers();
+    query = $("search").value.trim();
+    category = $("category").value;
+    $("board").hidden = false;
+    renderList();
+    measure();
+    if (window.ResizeObserver) new ResizeObserver(measure).observe(document.querySelector(".controls"));
+    window.addEventListener("resize", measure);
+    window.addEventListener("hashchange", () => reveal(hashId()));
+    reveal(hashId());
+  }
+
+  function load() {
+    $("error").hidden = true;
+    $("report-date").textContent = "Loading prices…";
+    fetch("data/summary.json", { cache: "no-cache" }).then(function (response) {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json();
+    }).then(function (data) {
+      report = data;
+      init();
+    }).catch(function (err) {
+      console.error(err);
+      $("report-date").textContent = "Report unavailable";
+      $("board").hidden = true;
+      $("error").hidden = false;
+    });
+  }
+  $("retry").onclick = load;
+  load();
+})();

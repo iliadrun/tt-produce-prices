@@ -1,374 +1,319 @@
-/* Mobile-first: the base styles target phones; the few @media blocks at the
-   bottom widen things for laptops/desktops. */
-
+/* Shared palette and controls */
 :root {
-  --green: #1d7a46;
-  --green-dark: #14592f;
-  --bg: #f7f7f2;
-  --card: #ffffff;
-  --ink: #21272b;
-  --ink-soft: #5d6b66;
-  --line: #e4e6df;
-  --up: #c0392b;     /* costlier — warm red */
-  --down: #1d7a46;   /* cheaper — green */
-  --same: #5d6b66;   /* dark enough for WCAG AA contrast on white */
-  --chip-bg: #e8efe9;
-  --radius: 12px;
+  --ink: #172f29;
+  --muted: #51665e;
+  --green: #116747;
+  --deep: #0c4938;
+  --line: #d6dfd7;
+  --wash: #f5f7f2;
+  --paper: #fff;
+  --up: #a13421;
+  --down: #116340;
+  --pinned: 78px;
+  --gutter: clamp(12px, 3.8vw, 32px);
 }
-
 * { box-sizing: border-box; }
-
-/* Visually hidden but read by screen readers (search result counts). */
-.sr-only {
-  position: absolute;
-  width: 1px; height: 1px;
-  margin: -1px; padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
-
+[hidden], .symbols { display: none !important; }
 body {
+  background: var(--wash);
   margin: 0;
-  background: var(--bg);
+  font: 1rem/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--ink);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
-
-.wrap { max-width: 880px; margin: 0 auto; padding: 0 14px; }
-
-/* ---------- header ---------- */
-.site-header {
-  background: linear-gradient(160deg, var(--green-dark), var(--green));
-  color: #fff;
-  padding: 26px 0 20px;
+h1, h2, h3, p, dl, dd { margin: 0; }
+button, input, select { font: inherit; color: inherit; min-width: 0; }
+button, select, summary { cursor: pointer; }
+button { background: transparent; border: 0; padding: 0; font-weight: 600; }
+a { color: var(--green); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+.wrap { width: min(100% - 2 * var(--gutter), 1024px); margin: 0 auto; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
-.site-header h1 { margin: 0; font-size: 1.65rem; letter-spacing: -0.5px; }
-.tagline { margin: 6px 0 0; opacity: 0.92; font-size: 0.95rem; }
-.report-date { margin: 10px 0 0; font-weight: 600; font-size: 1rem; }
-
-/* Amber "data is older than it should be" note under the report date. */
-.stale-note {
-  margin: 10px 0 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: #fff3cd;
-  color: #6b5200;
-  font-size: 0.85rem;
+.icon {
+  display: inline-block; width: 1.25rem; height: 1.25rem;
+  stroke: currentColor; fill: none; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+  flex: none; vertical-align: middle;
 }
+.chevron { width: 1.125rem; height: 1.125rem; }
+[aria-expanded=true] > .chevron, details[open] > summary > .chevron { transform: rotate(180deg); }
 
-/* ---------- movers strip ---------- */
-.movers {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 14px 0 2px;
-  scrollbar-width: none;
+/* Market identity and the report disclosure */
+.masthead { background: var(--deep); color: var(--paper); }
+.masthead .wrap {
+  padding: 22px 0 15px;
+  background: url(../harvest.svg) right 8px bottom / min(41%, 356px) auto no-repeat;
 }
-.movers::-webkit-scrollbar { display: none; }
-.mover {
-  flex: 0 0 auto;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 8px 12px;
-  font-size: 0.85rem;
-  white-space: nowrap;
-  cursor: pointer;
+h1 { font: bold clamp(1.6rem, 4vw, 2.75rem)/1.12 Georgia, serif; letter-spacing: -.035em; }
+.tagline { color: #dfefe3; margin-top: 6px; font-size: 1rem; font-weight: 500; }
+.tagline span { margin: 0 4px; color: #e8c86d; }
+.report { margin-top: 4px; max-width: 55%; font-size: .89rem; }
+.report summary {
+  display: flex; gap: 7px; align-items: center; flex-wrap: wrap;
+  list-style: none; width: fit-content; font-weight: 600; min-height: 40px;
 }
-.mover b { display: block; font-size: 0.92rem; }
+.report summary::-webkit-details-marker { display: none; }
+.report summary:focus-visible { outline-color: #fff; }
+.report .icon { width: 1rem; height: 1rem; }
+#stale-note {
+  font-size: .76rem; font-weight: 650; color: #ffdd86;
+  border-left: 1px solid #ffffff59; padding-left: 9px; margin-left: 3px;
+}
+#report-info { margin: 4px 0 8px; color: #e3efe6; }
 
-/* ---------- controls ---------- */
-.controls { padding-top: 12px; position: sticky; top: 0; background: var(--bg); z-index: 5; }
+/* Search stays accessible while scrolling. Other controls stay in the flow. */
+.controls {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 27%) auto;
+  gap: 12px; background: var(--wash);
+  position: sticky; top: 0; z-index: 4; padding: 20px 0 12px;
+}
+.search, .category, .units {
+  display: flex; align-items: center; min-height: 48px; min-width: 0;
+  border: 1px solid #83958b; border-radius: 11px; background: var(--paper);
+}
+.search, .category { gap: 10px; padding: 0 14px; position: relative; }
+.search > svg { color: var(--green); width: 22px; height: 22px; }
 #search {
-  width: 100%;
-  font-size: 1.05rem;
-  padding: 12px 14px;
-  border: 1.5px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
+  width: 100%; padding: 9px 0; border: 0;
+  background: transparent; outline: none; font-size: 1.03rem;
 }
-#search:focus { outline: 2px solid var(--green); border-color: var(--green); }
-
-.chips { display: flex; gap: 8px; overflow-x: auto; padding: 10px 0; scrollbar-width: none; }
-.chips::-webkit-scrollbar { display: none; }
-.chip {
-  flex: 0 0 auto;
-  border: none;
-  background: var(--chip-bg);
-  color: var(--green-dark);
-  font-size: 0.88rem;
-  font-weight: 600;
-  padding: 11px 16px; /* comfortable thumb target on phones */
-  border-radius: 999px;
-  cursor: pointer;
+#search::placeholder { color: #637169; opacity: 1; }
+.search:focus-within, .category:focus-within {
+  outline: 2px solid var(--green); border-color: var(--green); outline-offset: 0;
 }
-.chip[aria-pressed="true"] { background: var(--green); color: #fff; }
-
-/* ---------- per-Kg / per-lb toggle ---------- */
-.unit-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 10px 0 0;
-  color: var(--ink-soft);
-  font-size: 0.8rem;
+.category { font-size: .94rem; font-weight: 600; }
+#category-label { flex: 1; overflow-wrap: anywhere; }
+#category { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
+.units { padding: 2px; gap: 2px; }
+.units button {
+  padding: 5px 16px; align-self: stretch; min-width: 44px; min-height: 42px;
+  border-radius: 8px; font-size: .95rem; text-align: center;
 }
-.unit-toggle {
-  display: flex;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
+.units button:hover { background: var(--wash); }
+.units [aria-pressed=true], .units [aria-pressed=true]:hover { color: white; background: var(--green); }
+.units button:focus-visible { outline-offset: -4px; }
+.units [aria-pressed=true]:focus-visible { outline-color: white; }
+.toolbar, .views, #show-movers, .result-info, #show-guide {
+  display: flex; align-items: center;
 }
-.unit-toggle button {
-  border: 0;
-  background: var(--card);
-  padding: 4px 12px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--ink-soft);
-  cursor: pointer;
+.toolbar { justify-content: space-between; gap: 8px; border-bottom: 1px solid #c6d4ca; flex-wrap: wrap; }
+.views { gap: clamp(14px, 3vw, 32px); }
+.views button {
+  min-height: 44px; color: var(--muted); font-size: .98rem;
+  border-bottom: 3px solid transparent; margin-bottom: -1px;
 }
-.unit-toggle button[aria-pressed="true"] { background: var(--green); color: #fff; }
-/* The white inner ring keeps focus visible on the pressed (green) segment,
-   where a green outline alone would vanish into the background. */
-.unit-toggle button:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: -2px;
-  box-shadow: inset 0 0 0 4px #fff;
+.views [aria-pressed=true] { color: var(--green); border-color: var(--green); font-weight: 750; }
+.views button:hover, .result-info button:hover { color: var(--deep); text-decoration: underline; }
+#show-movers {
+  color: var(--green); font-size: .92rem; gap: 6px; min-height: 42px;
 }
-
-/* ---------- "Show" view toggle (matches the unit toggle) ---------- */
-.view-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0 0;
-  color: var(--ink-soft);
-  font-size: 0.8rem;
+#show-movers:hover, #show-movers[aria-expanded=true] { color: var(--deep); }
+#movers { padding: 16px 0; border-bottom: 1px solid var(--line); }
+#movers h2 { font-size: 1rem; margin-bottom: 10px; }
+#mover-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.mover {
+  padding: 14px 16px; display: flex; gap: 4px; flex-direction: column;
+  align-items: start; text-align: left; font-size: .91rem; font-weight: 500;
+  background: white; border: 1px solid var(--line); border-radius: 12px;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
-.view-toggle {
-  display: flex;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.view-toggle button {
-  border: 0;
-  background: var(--card);
-  padding: 4px 12px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--ink-soft);
-  cursor: pointer;
-}
-.view-toggle button[aria-pressed="true"] { background: var(--green); color: #fff; }
-.view-toggle button:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: -2px;
-  box-shadow: inset 0 0 0 4px #fff;
+.mover:hover { border-color: var(--green); }
+.mover .change { margin-top: auto; flex-wrap: wrap; }
+.mover .change span { white-space: nowrap; }
+.result-info { gap: 18px; font-size: .875rem; flex-wrap: wrap; color: var(--muted); }
+.open-hint { margin-left: auto; font-size: .84rem; }
+.result-info button { min-height: 42px; color: var(--green); }
+#show-guide { gap: 5px; margin-left: auto; }
+#show-guide .icon { width: 17px; }
+#guide {
+  background: #e7eee4; font-size: .9rem; padding: 18px;
+  display: grid; gap: 8px; border-radius: 10px; margin-bottom: 6px;
 }
 
-.legend { color: var(--ink-soft); font-size: 0.8rem; margin: 4px 0 10px; }
-
-/* ---------- commodity list ---------- */
-/* Each "Best buys" tier / "By type" category is its own <section> so its
-   heading can pin while you scroll that section and then hand off to the
-   next. A flat list of sticky siblings would instead pile up at one top edge. */
-.section { margin-top: 16px; }
-.section:first-child { margin-top: 6px; }
-
-/* Section headings stay in view while you scroll their items, pinned just
-   below the sticky search bar (--stick-top tracks its measured height). The
-   opaque background + hairline are what let the white item cards scroll
-   cleanly underneath; z-index sits below the search bar (5), above items. */
-.category-head,
-.tier-head {
-  position: sticky;
-  top: var(--stick-top, 96px);
-  z-index: 3;
-  margin: 0;
-  background: var(--bg);
-  border-bottom: 1px solid var(--line);
+/* Headings scroll with their own section. Cards use aligned columns on wide screens. */
+#results, .item, .section, #empty { scroll-margin-top: var(--pinned); }
+#board :is(button, summary, a, .ph-scroll, .ph-months input) { scroll-margin-top: calc(var(--pinned) + 62px); }
+.item { scroll-margin-top: calc(var(--pinned) + 58px); }
+.section + .section { margin-top: 20px; }
+.section-heading {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 0; color: var(--ink); background: var(--wash);
+  position: sticky; top: var(--pinned); z-index: 2;
 }
-.category-head {
-  padding: 6px 0 8px;
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ink-soft);
-}
-
-/* "Best buys" tier headings: a bold title with a one-line plain-English
-   rule beneath, so a reshuffled list reads as deliberate. */
-.tier-head { padding: 8px 0 10px; }
-.tier-head h2 {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-.tier-head p { margin: 2px 0 0; font-size: 0.8rem; color: var(--ink-soft); }
-
-/* The item count beside each heading — a quiet size cue that never competes
-   with the heading. Resets the category heading's caps/tracking for digits. */
+.section-heading h2 { font-size: 1.25rem; font-weight: 720; letter-spacing: -.025em; }
 .count {
-  font-weight: 400;
-  color: var(--ink-soft);
-  text-transform: none;
-  letter-spacing: 0;
+  margin-left: 8px; padding: 2px 8px; font-size: .8rem; vertical-align: 2px;
+  background: #deebe1; color: var(--green); border-radius: 20px; letter-spacing: normal;
 }
-.count::before { content: "·"; margin: 0 0.4em; opacity: 0.6; }
-
-.item {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  margin-bottom: 8px;
-  overflow: hidden;
-  /* Keep a revealed row (movers tap, #hash share link) clear of BOTH the
-     sticky search bar and the section heading pinned beneath it — the
-     allowance covers a two-line "Best buys" tier heading (title + blurb),
-     the tallest of the pinned headings. */
-  scroll-margin-top: calc(var(--stick-top, 96px) + 72px);
+.blurb { font-size: .87rem; color: var(--muted); }
+.items {
+  container-type: inline-size;
+  border: 1px solid var(--line); border-radius: 16px;
+  background: white; box-shadow: 0 2px 4px #1d392906;
 }
+.item + .item { border-top: 1px solid #e1e8e1; }
 .item-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 12px 14px;
-  background: none;
-  border: none;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+  width: 100%; display: grid; align-items: center; text-align: left;
+  grid-template-columns: minmax(0, 1fr) minmax(9.5rem, auto) 7.9rem 20px;
+  gap: 16px; padding: 15px 20px; font-weight: 400; overflow-wrap: anywhere;
 }
-.item-row:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
-
-.item-name { flex: 1 1 auto; min-width: 0; }
-.item-name b { font-size: 1rem; }
-.item-name small { display: block; color: var(--ink-soft); font-size: 0.8rem; }
-
-.item-price { text-align: right; white-space: nowrap; }
-.price-now { font-weight: 700; font-size: 1.05rem; }
-.price-unit { color: var(--ink-soft); font-size: 0.78rem; }
-.not-traded { color: var(--ink-soft); font-size: 0.85rem; font-style: italic; }
-
-.chg { font-weight: 700; font-size: 0.85rem; white-space: nowrap; }
-.chg.up { color: var(--up); }
-.chg.down { color: var(--down); }
-.chg.same { color: var(--same); }
-
-/* "low/high for the year" pill under a price. Green is shopper's good news. */
-.level {
-  display: inline-block;
-  margin-top: 4px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  white-space: nowrap;
+.item:first-child .item-row { border-radius: 16px 16px 0 0; }
+.item:last-child .item-row[aria-expanded=false] { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+.item-row:hover { background: #f4f9f4; }
+.item-row:focus-visible { outline-offset: -3px; }
+.item-row[aria-expanded=true] { background: #e6f2e8; }
+.item-row .chevron { color: var(--green); justify-self: end; }
+.description, .value { display: grid; min-width: 0; gap: 3px; }
+.description strong { font-size: 1.05rem; font-weight: 670; letter-spacing: -.01em; }
+.meta {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted);
+  align-items: center; font-size: .84rem;
 }
-.level.low { background: #e3f2e8; color: var(--green-dark); }
-.level.high { background: #fbe9e7; color: #8c2d22; }
+.peak, .level {
+  font-weight: 650; font-size: .76rem; padding: 2px 8px;
+  display: inline-flex; gap: 4px; align-items: center; border-radius: 100px;
+}
+.peak { color: #55621d; background: #f2f4d9; }
+.peak .icon { width: 14px; height: 14px; }
+.value { font-variant-numeric: tabular-nums; justify-items: end; text-align: right; }
+.value strong { font-size: 1.16rem; line-height: 1.25; font-weight: 720; letter-spacing: -.02em; }
+.value span, .missing { font-size: .84rem; color: var(--muted); }
+.historical .value strong { font-size: 1rem; color: var(--muted); }
+.change, .missing { justify-self: end; text-align: right; }
+.change {
+  font-variant-numeric: tabular-nums; font-size: .84rem; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px;
+}
+.change.up, .change.down { font-weight: 680; padding: 4px 9px; border-radius: 8px; }
+.change .icon { width: 15px; height: 15px; stroke-width: 2.4; }
+.up, .high { color: var(--up); background: #ffede8; }
+.down, .low { color: var(--down); background: #e2f3e8; }
 
-/* "peak harvest" tag in the name column. Neutral chip palette (not the
-   price pills' green/red): it marks abundance/availability, a volume fact,
-   not a cheap/dear price signal. */
-.tag-peak {
-  display: inline-block;
-  margin-top: 4px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  background: var(--chip-bg);
-  color: var(--green-dark);
+/* Expanded quotes */
+.detail { padding: 18px 20px 22px; }
+.facts {
+  display: grid; gap: 18px; grid-template-columns: repeat(auto-fit,minmax(min(310px,100%),1fr));
+  line-height: 1.45; font-size: .9rem; padding-bottom: 18px; border-bottom: 1px solid var(--line);
 }
+.facts h3 { font-size: 1rem; margin-bottom: 8px; }
+.wholesale p + p { margin-top: 5px; }
+.wholesale strong { font-size: 1.08rem; color: var(--deep); }
+.retail { padding: 15px; border-radius: 10px; background: var(--wash); }
+.retail dl div { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: space-between; }
+.retail dl div + div { margin-top: 6px; }
+.retail dd { font-weight: 650; font-variant-numeric: tabular-nums; }
+.retail p { font-size: .82rem; color: var(--muted); margin-top: 10px; }
+#empty, #error, noscript { text-align: center; display: block; padding: 3rem 12px; overflow-wrap: anywhere; }
+#empty h2 { font-size: 1.3rem; margin-bottom: 6px; }
+.action { background: var(--green); color: white; padding: 10px 16px; margin-top: 14px; border-radius: 8px; min-height: 44px; }
+footer { font-size: .86rem; color: var(--muted); padding: 32px 0; }
+footer p + p { margin-top: 8px; }
 
-/* ---------- expanded detail ---------- */
-.detail { border-top: 1px solid var(--line); padding: 12px 14px; }
-.detail .facts { color: var(--ink-soft); font-size: 0.88rem; margin: 0 0 10px; }
-.ranges { display: flex; gap: 6px; margin-bottom: 10px; }
-.range-btn {
-  border: 1px solid var(--line);
-  background: var(--card);
-  border-radius: 8px;
-  padding: 9px 14px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--ink-soft);
-  cursor: pointer;
+@media (max-width: 860px) {
+  .open-hint { display: none; }
+  .controls { gap: 8px; grid-template-columns: 1fr 31% auto; }
+  .category, .search { padding: 0 10px; gap: 7px; }
+  .units button { padding: 4px 10px; }
+  .item-row { gap: 10px; padding: 14px; grid-template-columns: 1fr 8.5rem 6rem 18px; }
+  .mover { padding: 12px; }
 }
-.range-btn[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; }
-.chart-box { position: relative; height: 220px; }
-.chart-note { color: var(--ink-soft); font-size: 0.78rem; margin: 8px 0 0; }
-
-/* ---------- seasonality ("best time to buy") ---------- */
-.seasonality { margin-top: 16px; }
-.season-head { margin: 0 0 2px; font-size: 0.88rem; }
-.season-text { color: var(--ink-soft); font-size: 0.82rem; margin: 0 0 8px; }
-.season-bars { display: flex; gap: 3px; align-items: flex-end; height: 52px; }
-.season-bar {
-  flex: 1;
-  background: #c5d6ca;
-  border-radius: 3px 3px 0 0;
-  min-height: 3px;
+@media (max-width: 710px) {
+  .controls { grid-template-columns: 1fr auto; padding: 12px 0 8px; }
+  .search { grid-column: 1 / -1; min-height: 44px; }
+  .category { min-height: 44px; font-size: .88rem; }
+  .units button { padding: 4px 16px; min-height: 40px; }
+  .units { min-height: 44px; }
+  .report { max-width: 55%; }
+  .masthead .wrap { padding: 16px 0 6px; }
+  .tagline { font-size: .875rem; margin-top: 4px; }
+  .report { margin-top: 0; }
+  .result-info { font-size: .81rem; gap: 0 10px; }
+  .section-heading { padding: 7px 0 10px; gap: 8px; }
+  .section-heading h2 { font-size: 1.08rem; }
+  .section + .section { margin-top: 12px; }
+  .blurb { font-size: .8rem; }
+  #mover-list { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .detail { padding: 14px; }
+  .facts { gap: 12px; }
+  .item-row {
+    grid-template-columns: minmax(0,1fr) minmax(6.4rem,auto) 16px;
+    grid-template-areas: "name price icon" "name delta icon";
+    gap: 4px 10px;
+  }
+  .description { grid-area: name; }
+  .value { grid-area: price; align-self: end; gap: 2px; }
+  .item-row .change, .missing { grid-area: delta; align-self: start; }
+  .item-row .chevron { grid-area: icon; }
+  .meta { font-size: .8rem; gap: 4px 8px; }
+  .value span, .change, .missing { font-size: .78rem; }
+  .change.up, .change.down { padding: 2px 6px; }
+  .change .icon { width: 13px; height: 13px; }
 }
-.season-bar.none { height: 3px; background: var(--line); }
-.season-bar.cheap { background: var(--green); }
-.season-bar.dear { background: var(--up); }
-.season-letters { display: flex; gap: 3px; margin-top: 3px; }
-/* Direct children only: the inner .lab/.rest spans must inherit, not
-   re-match, or the pill's white text gets overridden back to ink-soft.
-   min-width: 0 keeps all 12 columns equal when the pill's min-content
-   width exceeds its share — the pill bleeds ~1px into the gutters
-   instead of shoving the other labels off their bars. */
-.season-letters > span {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
-  font-size: 0.65rem;
-  color: var(--ink-soft);
+@media (max-width: 540px) {
+  .masthead .wrap { background-size: clamp(0px, 100% - 13.5rem, 158px) auto; background-position: right -8px bottom; }
+  .masthead:has(details[open]) .wrap { background-image: none; }
+  .report { max-width: 100%; font-size: .82rem; }
+  .tagline { font-size: .82rem; }
+  .tagline span { margin: 0 2px; }
+  #stale-note { font-size: .71rem; }
+  .toolbar { gap: 4px; }
+  .views button, #show-movers { font-size: .875rem; }
+  #show-movers { gap: 4px; }
+  .blurb { display: none; }
+  .item-row { padding: 13px 12px; gap: 4px 7px; grid-template-columns: minmax(0,1fr) minmax(6rem,38%) 14px; }
+  .description strong { font-size: 1rem; }
+  .value strong { font-size: 1.07rem; }
+  .mover, .mover .change { font-size: .81rem; }
+  .retail { padding: 12px; }
 }
-/* "You are here" pill under the current month's bar. Neutral dark on
-   purpose: green/red already mean cheap/dear in the bars above, and the
-   current month is a position, not a price signal. */
-.season-letters span.now .lab {
-  background: var(--ink);
-  color: #fff;
-  font-weight: 600;
-  border-radius: 999px;
-  padding: 1px 4px;
+@media (max-width: 405px) {
+  .views { gap: 12px; }
+  #show-movers .chevron { display: none; }
+  #show-movers, .views button { font-size: .82rem; }
+  .units button { padding-inline: 8px; }
+  .meta { font-size: .765rem; }
+  .peak, .level { font-size: .7rem; }
+  .item-row { grid-template-columns: minmax(0,1fr) minmax(5rem,40%) 12px; padding: 12px 10px; }
+  .item-row .chevron { width: 15px; }
+  .mover { padding: 9px; }
+  .mover .change .icon { display: none; }
+  .historical .item-row { grid-template-areas: "name name icon" "price delta icon"; }
+  .historical .value { text-align: left; justify-items: start; }
+  .historical .missing { align-self: center; }
+  .detail { padding: 12px 10px; }
 }
-/* Twelve "Jan"-style labels get cramped below ~370px; drop to initials. */
-@media (max-width: 369px) {
-  .season-letters .rest { display: none; }
+@media (max-width: 350px) {
+  .category { padding-inline: 8px; gap: 5px; }
+  .filter-icon, #show-movers .icon { display: none; }
+  .views { gap: 10px; }
+  .views button, #show-movers { font-size: .8rem; }
+  .mover .change { font-size: .76rem; }
 }
-
-/* ---------- footer ---------- */
-.empty { color: var(--ink-soft); text-align: center; padding: 30px 0; }
-.site-footer {
-  margin-top: 36px;
-  padding: 22px 0 30px;
-  background: #ecede6;
-  color: var(--ink-soft);
-  font-size: 0.82rem;
+@media (max-width: 375px) {
+  #mover-list { grid-template-columns: 1fr; }
+  .mover { display: grid; grid-template-columns: 1fr auto; gap: 2px 5px; }
+  .mover .change { grid-area: 1 / 2 / 3 / 3; align-self: center; margin: 0; }
 }
-.site-footer a { color: var(--green-dark); }
-
-/* ---------- wider screens ---------- */
-@media (min-width: 700px) {
-  .site-header h1 { font-size: 2.1rem; }
-  .item-row { padding: 14px 18px; }
-  .chart-box { height: 300px; }
-  .controls { display: flex; gap: 14px; align-items: center; padding-top: 16px; }
-  #search { flex: 1 0 280px; }
-  .chips { padding: 0; flex-wrap: wrap; overflow-x: visible; }
+@media (max-width: 22em) {
+  .section-heading h2, .views button, .tagline { overflow-wrap: anywhere; }
+  .views { flex-wrap: wrap; }
+}
+/* At large text sizes a single column keeps full names and prices legible. */
+@container (max-width: 16rem) {
+  .item .item-row {
+    grid-template-columns: 1fr 16px;
+    grid-template-areas: "name icon" "price icon" "delta icon";
+  }
+  .item .value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; text-align: left; }
+  .item .change, .item .missing { justify-self: start; }
+}
+@media (max-height: 480px) {
+  .controls, .section-heading { position: static; }
+  #board :is(button, summary, a, .ph-scroll, .ph-months input), .item, #results { scroll-margin-top: 6px; }
+}
+@media (forced-colors: active) {
+  button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -4px; }
 }

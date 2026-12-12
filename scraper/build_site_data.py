@@ -11,8 +11,7 @@ Rules learned from verifying the source data:
   - price_change is only emitted when BOTH days' prices exist; NAMIS
     computes a change cell even when a commodity stopped trading, which
     would otherwise show phantom moves like -350.
-  - Commodities not traded today still appear, with their most recent
-    traded price so the page can say "last sold at X on date Y".
+  - Earlier quotes are shown separately and never qualify as current deals.
   - History series are keyed by the daily report's commodity_id, bridged
     across the two sources' spellings via data/commodity_aliases.json.
   - Retail survey prices (data/retail/, monthly) are attached per commodity
@@ -23,7 +22,7 @@ Rules learned from verifying the source data:
 
 import json
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
@@ -43,17 +42,26 @@ def percentile(sorted_vals, q):
     return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
 
 
-def price_band(price, months, window_ok):
-    """Where `price` sits in the last 12 monthly averages, as a quartile
-    label plus the range it's judged against: ("low"|"typical"|"high",
-    year_low, year_high). Returns (None, None, None) when there's no price to
-    place or the recent window is too thin or stale to trust."""
-    if price is None or not window_ok:
+def price_band(price, monthly, report_date):
+    """Compare a posted price with the same 12 completed months as the 1Y chart."""
+    if price is None:
         return None, None, None
-    vals = sorted(v for _, v in months)
-    if price <= percentile(vals, 0.25):
+    report_month = month_index(report_date)
+    recent = {}
+    for key, value in monthly.items():
+        age = report_month - month_index(key)
+        if 1 <= age <= 12 and value is not None:
+            recent[age] = value
+    # At least six observations, including one in the most recent six months.
+    if len(recent) < 6 or min(recent) > 6:
+        return None, None, None
+    vals = sorted(recent.values())
+    # Repeated prices can put the median at either quartile. An exact
+    # match for the median is still a typical price.
+    middle = percentile(vals, 0.5)
+    if price < middle and price <= percentile(vals, 0.25):
         level = "low"
-    elif price >= percentile(vals, 0.75):
+    elif price > middle and price >= percentile(vals, 0.75):
         level = "high"
     else:
         level = "typical"
@@ -69,7 +77,8 @@ def change_is_trustworthy(price_previous, prev_recorded, ylow, yhigh):
     16 Jun 2026 when the previous day's report (and every other report that
     week) had it at $15.43, fabricating a $29.57 "drop" off a price that
     never happened. We withhold the change — rather than silently correct
-    it — in two cases:
+    it — in these cases:
+      - Nonpositive: zero or negative values cannot be percentage baselines.
       - Contradiction: the stated previous price disagrees with the price
         we ourselves recorded for that same market day.
       - Implausible: with no prior report to check against, the implied
@@ -78,6 +87,8 @@ def change_is_trustworthy(price_previous, prev_recorded, ylow, yhigh):
     change is withheld, so the board never shows a move that fights its own
     history. Returns True (trust the change) when there's nothing to judge
     against — we pass NAMDEVCO's data through unless we can prove it wrong."""
+    if price_previous <= 0:
+        return False
     if prev_recorded is not None:
         return abs(price_previous - prev_recorded) <= 0.01
     if ylow is not None and yhigh is not None:
@@ -88,21 +99,6 @@ def change_is_trustworthy(price_previous, prev_recorded, ylow, yhigh):
 def month_index(date_key):
     """Months since year 0 for a 'YYYY-MM' or 'YYYY-MM-DD' key."""
     return int(date_key[:4]) * 12 + int(date_key[5:7])
-
-
-def market_days_between(earlier_iso, later_iso):
-    """Weekdays (Mon–Fri) strictly after `earlier_iso` through `later_iso`.
-    1 means the item last sold on the previous market day; bigger numbers
-    mean a longer gap. Weekend-aware to match how the site counts missed
-    market days, so a Friday price reads as one day old on Monday."""
-    later = date.fromisoformat(later_iso)
-    days = 0
-    d = date.fromisoformat(earlier_iso) + timedelta(days=1)
-    while d <= later:
-        if d.weekday() < 5:
-            days += 1
-        d += timedelta(days=1)
-    return days
 
 
 def harvest_status(volume_monthly, month):
@@ -145,18 +141,8 @@ TIER_BY = {
 }
 
 
-# How long a no-price item keeps the tier it last earned. Crops routinely skip
-# a market day or two, and relegating one to "not at the market" over a single
-# gap buried in-season bargains that were almost certainly still in season.
-# Past this many market days the last price is too stale to keep that claim.
-GRACE_MARKET_DAYS = 3
-
-
 def assign_tier(harvest, value, priced):
-    """Place an item in one of the curated tiers from its harvest status and
-    value band. `priced` is whether it has an effective price — today's, or a
-    recent one kept alive by the grace window (see main); an item with neither
-    lands in its own quiet "not at the market" section."""
+    """Only items with a price on the report date can be ranked."""
     if not priced:
         return "not-at-market"
     # No volume history -> it's available now, so treat it as in season.
@@ -301,8 +287,6 @@ def main():
     for s in load(DATA_DIR / "history" / "monthly_wholesale_avg.json")["series"]:
         cid = aliases.get(s["commodity_id"], s["commodity_id"])
         if cid in latest_ids:
-            # The site's 1Y/5Y chart windows slice the last N keys, so
-            # chronological order is a hard requirement, not a nicety.
             monthly_by_id[cid] = dict(sorted(s["monthly_avg_price"].items()))
 
     # Monthly VOLUMES, same bridging — these drive harvest status (when a crop
@@ -330,28 +314,11 @@ def main():
             "volume": c["volume"],
             "traded": c["traded"],
         }
-        lt = last_traded.get(cid)
-        if lt and c["price"] is None:
-            entry["last_traded"] = lt
-        # Past-year context: where today's price sits among the last 12
-        # published monthly averages (the monthly source lags a few months,
-        # so this is "the most recent year on record"). Quartile thresholds
-        # rather than min/max, so one freak month doesn't define "normal".
-        # Guarded against dead or gappy series: the window must end near the
-        # report date and fit inside ~14 calendar months — without this,
-        # ginger (whose monthly series stopped in 2024) wears a "low for
-        # the year" badge computed entirely from old data.
-        months = sorted(monthly_by_id.get(cid, {}).items())[-12:]
-        window_ok = (
-            len(months) >= 6
-            and month_index(latest["report_date"]) - month_index(months[-1][0]) <= 6
-            and month_index(months[-1][0]) - month_index(months[0][0]) <= 13
+        if c["price"] is None and cid in last_traded:
+            entry["last_traded"] = last_traded[cid]
+        level, ylow, yhigh = price_band(
+            c["price"], monthly_by_id.get(cid, {}), latest["report_date"]
         )
-        # Today's price drives the visible year band and the "cheaper/costlier
-        # than usual" pill. Emitted only when there's a price today: the
-        # front-end phrases these as "today's price is …", which yesterday's
-        # price can't honestly claim.
-        level, ylow, yhigh = price_band(c["price"], months, window_ok)
         if level is not None:
             entry["year_low"] = ylow
             entry["year_high"] = yhigh
@@ -379,20 +346,9 @@ def main():
         harvest = harvest_status(volume_by_id.get(cid, {}), report_month)
         if harvest is not None:
             entry["harvest"] = harvest
-        # Grace window: an item that sold within the last few market days keeps
-        # the tier it earned — scored on its last traded price — instead of
-        # dropping among the unavailable over a single missed day. Past the
-        # window, or with no recent price at all, it really isn't at the market
-        # today, so it falls to the quiet "not at the market" tier.
-        eff_price = c["price"]
-        if (eff_price is None and lt is not None
-                and market_days_between(lt["date"], latest["report_date"])
-                <= GRACE_MARKET_DAYS):
-            eff_price = lt["price"]
-        eff_level = price_band(eff_price, months, window_ok)[0]
         if c["price"] is not None:
-            entry["value"] = eff_level or "typical"
-        entry["tier"] = assign_tier(harvest, eff_level, eff_price is not None)
+            entry["value"] = level or "typical"
+        entry["tier"] = assign_tier(harvest, level, c["price"] is not None)
         commodities.append(entry)
 
     summary = {
